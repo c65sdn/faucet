@@ -9,7 +9,7 @@ from clib.tcpdump_helper import TcpdumpHelper
 from clib.docker_host import make_docker_host
 
 
-class FaucetSimpleTest(mininet_test_base.FaucetTestBase):
+class FaucetSimpleBase(mininet_test_base.FaucetTestBase):
     """Basic untagged VLAN test."""
 
     N_UNTAGGED = 4
@@ -54,12 +54,16 @@ vlans:
         )
         self.start_net()
 
+
+class FaucetSimpleTest(FaucetSimpleBase):
+    """Check basic host connectivity."""
+
     def test_ping_all(self):
         """All hosts should have connectivity."""
         self.ping_all_when_learned()
 
 
-class FaucetTcpdumpHelperTest(FaucetSimpleTest):
+class FaucetTcpdumpHelperTest(FaucetSimpleBase):
     """Test for TcpdumpHelper class"""
 
     def _terminate_with_zero(self, tcpdump_helper):
@@ -72,9 +76,16 @@ class FaucetTcpdumpHelperTest(FaucetSimpleTest):
             0, term_returns, msg="terminate code is 0: %d" % term_returns
         )
 
-    def test_tcpdump_execute(self):
-        """Check tcpdump filter monitors ping using execute"""
+    def test_tcpdump(self):
+        """Run independent captures on one learned network."""
         self.ping_all_when_learned()
+        self.verify_tcpdump_execute()
+        self.verify_tcpdump_pcap()
+        self.verify_tcpdump_nextline()
+        self.verify_tcpdump_noblock()
+
+    def verify_tcpdump_execute(self):
+        """Check tcpdump filter monitors ping using execute"""
         from_host = self.net.hosts[0]
         to_host = self.net.hosts[1]
         tcpdump_filter = "icmp"
@@ -87,9 +98,8 @@ class FaucetTcpdumpHelperTest(FaucetSimpleTest):
         self.assertTrue(re.search("%s: ICMP echo request" % to_host.IP(), tcpdump_txt))
         self._terminate_with_zero(tcpdump_helper)
 
-    def test_tcpdump_pcap(self):
+    def verify_tcpdump_pcap(self):
         """Check tcpdump creates pcap output"""
-        self.ping_all_when_learned()
         from_host = self.net.hosts[0]
         to_host = self.net.hosts[1]
         tcpdump_filter = "icmp"
@@ -106,9 +116,8 @@ class FaucetTcpdumpHelperTest(FaucetSimpleTest):
         result = from_host.cmd("tcpdump -en -r %s" % pcap_file)
         self.assertEqual(result.count("ICMP echo reply"), 3, "three icmp echo replies")
 
-    def test_tcpdump_noblock(self):
+    def verify_tcpdump_noblock(self):
         """Check tcpdump uses nonblocking next_line"""
-        self.ping_all_when_learned()
         from_host = self.net.hosts[0]
         to_host = self.net.hosts[1]
         tcpdump_filter = "icmp"
@@ -125,9 +134,8 @@ class FaucetTcpdumpHelperTest(FaucetSimpleTest):
             self.assertTrue(count < 10, "Too many ping results before noblock")
         self._terminate_with_nonzero(tcpdump_helper)
 
-    def test_tcpdump_nextline(self):
+    def verify_tcpdump_nextline(self):
         """Check tcpdump filter monitors ping using next_line"""
-        self.ping_all_when_learned()
         from_host = self.net.hosts[0]
         to_host = self.net.hosts[1]
         tcpdump_filter = "icmp"
@@ -153,7 +161,7 @@ class FaucetTcpdumpHelperTest(FaucetSimpleTest):
         self._terminate_with_zero(tcpdump_helper)
 
 
-class FaucetDockerHostTest(FaucetSimpleTest):
+class FaucetDockerHostTest(FaucetSimpleBase):
     """Test basic docker host functionality"""
 
     N_UNTAGGED = 2
@@ -162,6 +170,7 @@ class FaucetDockerHostTest(FaucetSimpleTest):
 
     def test_containers(self):
         """Test containers to make sure they're actually docker."""
+        self.ping_all_when_learned()
         count = 0
         host_name = None
 

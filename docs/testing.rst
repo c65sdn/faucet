@@ -1,6 +1,19 @@
 Testing
 =======
 
+Choosing a test layer
+---------------------
+
+Use Valve's simulated OpenFlow tables for individual forwarding decisions,
+ACL attachment points and configuration reload decisions. Check the emitted
+flow fields and priorities directly for exact-match rule batches.
+
+Use Mininet when the assertion depends on live controller processes, kernel
+packet handling, switch counters, external protocols or link changes. Inherit
+from ``FaucetTaggedBase`` or ``FaucetUntaggedBase`` for a topology without
+also collecting the VLAN smoke test. Group compatible checks on a learned
+network. Keep separate fixtures when a check changes state needed by another.
+
 Installing docker
 -----------------
 

@@ -61,6 +61,10 @@ jobs:
       - name: Install dependencies
         run: |
           ./docker/pip_deps.sh --extra-requirements="codecheck-requirements.txt"
+      - name: Check for reimplemented dependency functions
+        run: |
+          pip install pysayme==0.11.0
+          pysayme check --behaviour --no-self faucet clib tests ofctl_rest
       - name: Run black formatter
         run: |
           if [[ "${{ env.FILES_CHANGED }}" == "all" || ! -z "${{ env.RQ_FILES_CHANGED }}" ]]; then

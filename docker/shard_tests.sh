@@ -17,7 +17,7 @@ function shard_tests {
   )
 
   all_tests=$(
-    grep -E -o "^class (Faucet[a-zA-Z0-9]+Test)" "${test_files[@]}" | cut -f2 -d" " | sort
+    sed -nE 's/^class (Faucet[a-zA-Z0-9]+Test)\(.*/\1/p' "${test_files[@]}" | sort
   )
 
   i=0

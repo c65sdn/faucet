@@ -38,7 +38,108 @@ from clib.valve_test_lib import (
     FAUCET_MAC,
     ValveTestBases,
 )
-from faucet import config_parser_util, valve_of, valve_packet
+from faucet import config_parser_util, valve_acl, valve_of, valve_packet
+from faucet.acl import ACL
+from faucet.valve_table import wildcard_table
+
+
+class ExactMatchTupleTest(unittest.TestCase):
+    """Check each IPv4 and IPv6 tuple compiled into an exact-match ACL."""
+
+    def test_tuple_batches(self):
+        """Every rule must retain its fields and the shared priority."""
+        for base, eth_type in (
+            (ip_address("10.0.0.0"), 0x800),
+            (ip_address("fc00::"), 0x86DD),
+        ):
+            matches = []
+            for port in range(1, 1025):
+                addr = str(base + port)
+                matches.append(
+                    {
+                        "eth_type": eth_type,
+                        "ip_proto": 6,
+                        "tcp_src": port,
+                        "tcp_dst": port,
+                        f"ipv{base.version}_src": addr,
+                        f"ipv{base.version}_dst": addr,
+                    }
+                )
+            for power in range(11):
+                size = 1 << power
+                with self.subTest(version=base.version, size=size):
+                    rules = [
+                        {"rule": dict(match, actions={"allow": 1})}
+                        for match in matches[:size]
+                    ]
+                    acl = ACL(1, 1, {"exact_match": True, "rules": rules})
+                    flows = valve_acl.build_acl_ofmsgs(
+                        [acl],
+                        wildcard_table,
+                        [valve_of.goto_table(wildcard_table)],
+                        [],
+                        65535,
+                        {},
+                        acl.exact_match,
+                        port_num=1,
+                    )
+                    self.assertEqual(size, len(flows))
+                    for flow, match in zip(flows, matches[:size], strict=True):
+                        self.assertEqual(flow.priority, 65535)
+                        self.assertEqual(
+                            dict(flow.match.items()), dict(match, in_port=1)
+                        )
+
+
+class ValveInterfaceReloadTest(ValveTestBases.ValveTestNetwork):
+    """Verify reload decisions for changes to a two-VLAN switch."""
+
+    CONFIG = (
+        """
+vlans:
+    100: {}
+    200: {}
+dps:
+    s1:
+"""
+        + BASE_DP1_CONFIG
+        + """
+        interfaces:
+            1: {native_vlan: 100, acl_in: allow}
+            2: {native_vlan: 100}
+            3: {native_vlan: 100}
+            4: {native_vlan: 100, tagged_vlans: [200]}
+acls:
+    allow:
+        - rule: {actions: {allow: 1}}
+"""
+    )
+
+    def setUp(self):
+        self.setup_valves(self.CONFIG)
+        self.conf = config_parser_util.yaml_load(self.CONFIG)
+
+    def test_delete_interfaces(self):
+        """Replacing all ports requires a cold start."""
+        self.conf["dps"]["s1"]["interfaces"] = {
+            1: {"native_vlan": 100, "tagged_vlans": [200]}
+        }
+        self.update_config(config_parser_util.yaml_dump(self.conf), reload_type="cold")
+        self.assertEqual(set(self.valves_manager.valves[1].dp.ports), {1})
+
+    def test_router_without_vips(self):
+        """Adding a router without VIPs triggers a warm start."""
+        self.conf["routers"] = {"router-1": {"vlans": [100, 200]}}
+        self.update_config(config_parser_util.yaml_dump(self.conf), reload_type="warm")
+
+    def test_add_unknown_dp(self):
+        """An interface-less DP must not disrupt the running switch."""
+        self.conf["dps"]["unknown"] = {"dp_id": 2, "hardware": "Open vSwitch"}
+        table = self.network.tables[self.DP_ID]
+        before = table.table_state()
+        self.update_config(config_parser_util.yaml_dump(self.conf), error_expected=1)
+        self.assertEqual(set(self.valves_manager.valves), {self.DP_ID})
+        self.assertEqual(before, table.table_state())
 
 
 class ValveIncludeTestCase(ValveTestBases.ValveTestNetwork):
@@ -1543,9 +1644,6 @@ dps:
             total_tt_prop = (
                 pstats_out.total_tt / self.baseline_total_tt
             )  # pytype: disable=attribute-error
-            # must not be 20x slower, to ingest config for 100 interfaces than 1.
-            # TODO: This test might have to be run separately,
-            # since it is marginal on GitHub actions due to parallel test runs.
             if total_tt_prop < 20:
                 for valve in self.valves_manager.valves.values():
                     for table in valve.dp.tables.values():

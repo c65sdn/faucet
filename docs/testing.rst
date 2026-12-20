@@ -1,6 +1,19 @@
 Testing
 =======
 
+Choosing a test layer
+---------------------
+
+Use Valve's simulated OpenFlow tables for individual forwarding decisions,
+ACL attachment points and configuration reload decisions. Check the emitted
+flow fields and priorities directly for exact-match rule batches.
+
+Use Mininet when the assertion depends on live controller processes, kernel
+packet handling, switch counters, external protocols or link changes. Inherit
+from ``FaucetTaggedBase`` or ``FaucetUntaggedBase`` for a topology without
+also collecting the VLAN smoke test. Group compatible checks on a learned
+network. Keep separate fixtures when a check changes state needed by another.
+
 Installing docker
 -----------------
 
@@ -16,7 +29,8 @@ You can build and run the mininet tests with the following commands:
 .. code:: console
 
   sudo docker build --pull -t faucet/tests -f Dockerfile.tests .
-  sudo apparmor_parser -R /etc/apparmor.d/usr.sbin.tcpdump
+  sudo apparmor_parser -R /etc/apparmor.d/usr.sbin.tcpdump || true
+  sudo apparmor_parser -R /etc/apparmor.d/nc.openbsd || true
   sudo modprobe openvswitch
   sudo docker run --name=faucet-tests \
                   --sysctl net.ipv6.conf.all.disable_ipv6=0 --privileged --rm \
@@ -179,7 +193,8 @@ need to disable the profile for tcpdump:
 
   sudo modprobe openvswitch
   sudo modprobe ebtables
-  sudo apparmor_parser -R /etc/apparmor.d/usr.sbin.tcpdump
+  sudo apparmor_parser -R /etc/apparmor.d/usr.sbin.tcpdump || true
+  sudo apparmor_parser -R /etc/apparmor.d/nc.openbsd || true
 
 Then you can build and run the test suite:
 

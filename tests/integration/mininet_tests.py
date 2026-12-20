@@ -16,13 +16,9 @@ import os
 import random
 import re
 import shutil
-import socket
-import threading
 import time
 import unittest
 
-from http.server import SimpleHTTPRequestHandler
-from http.server import HTTPServer
 
 import scapy.all
 
@@ -72,7 +68,7 @@ class FaucetTest(mininet_test_base.FaucetTestBase):
     pass
 
 
-class FaucetUntaggedTest(FaucetTest):
+class FaucetUntaggedBase(FaucetTest):
     """Basic untagged VLAN test."""
 
     HOST_NAMESPACE = {}
@@ -103,6 +99,10 @@ vlans:
             host_namespace=self.HOST_NAMESPACE,
         )
         self.start_net()
+
+
+class FaucetUntaggedTest(FaucetUntaggedBase):
+    """Check untagged VLAN forwarding."""
 
     def verify_events_log(self, event_log, timeout=10):
         required_events = {
@@ -2287,7 +2287,7 @@ class FaucetSanityTest(FaucetUntaggedTest):
             exception = True
         self.assertFalse(exception, "Scapy threw an exception in send(fuzz())")
 
-    def test_ryu_config(self):
+    def verify_ryu_config(self):
         varstr = ", ".join(self.scrape_prometheus(var="ryu_config"))
         self.assertTrue('echo_request_interval"} 10.0' in varstr)
         self.assertTrue('maximum_unreplied_echo_requests"} 5.0' in varstr)
@@ -2315,6 +2315,8 @@ class FaucetSanityTest(FaucetUntaggedTest):
         self.fail("DP port %u not healthy (%s)" % (dp_port, port_desc))
 
     def test_portmap(self):
+        self.verify_listening()
+        self.verify_ryu_config()
         prom_desc = self.scrape_prometheus(var="of_dp_desc_stats")
         self.assertIsNotNone(prom_desc, msg="Cannot scrape of_dp_desc_stats")
         error("DP: %s\n" % prom_desc[0])
@@ -2339,7 +2341,7 @@ class FaucetSanityTest(FaucetUntaggedTest):
             % (len(self.hosts_name_ordered()), learned),
         )
 
-    def test_listening(self):
+    def verify_listening(self):
         msg_template = (
             "Processes listening on test, or all interfaces may interfere with tests. "
             'Please deconfigure them (e.g. configure interface as "unmanaged"):\n\n%s'
@@ -3360,38 +3362,27 @@ acls:
         self.start_net()
 
     def _push_tuples(self, eth_type, host_ips):
-        max_rules = len(host_ips)
-        rules = 1
-        while rules <= max_rules:
-            rules_yaml = []
-            for rule in range(rules):
-                host_ip = host_ips[rule]
-                port = (rule + 1) % 2**16
-                ip_match = str(host_ip)
-                rule_yaml = {
-                    "eth_type": eth_type,
-                    "ip_proto": 6,
-                    "tcp_src": port,
-                    "tcp_dst": port,
-                    "ipv%u_src" % host_ip.version: ip_match,
-                    "ipv%u_dst" % host_ip.version: ip_match,
-                    "actions": {"allow": 1},
-                }
-                rules_yaml.append({"rule": rule_yaml})
-            yaml_acl_conf = {"acls": {1: {"exact_match": True, "rules": rules_yaml}}}
-            tuple_txt = "%u IPv%u tuples\n" % (len(rules_yaml), host_ip.version)
-            error("pushing %s" % tuple_txt)
-            self.reload_conf(
-                yaml_acl_conf,
-                self.acl_config_file,  # pytype: disable=attribute-error
-                restart=True,
-                cold_start=False,
-            )
-            error("pushed %s" % tuple_txt)
-            self.wait_until_matching_flow(
-                {"tp_src": port, "ip_proto": 6, "dl_type": eth_type}, table_id=0
-            )
-            rules *= 2
+        rules_yaml = []
+        for port, host_ip in enumerate(host_ips, start=1):
+            rule_yaml = {
+                "eth_type": eth_type,
+                "ip_proto": 6,
+                "tcp_src": port,
+                "tcp_dst": port,
+                "ipv%u_src" % host_ip.version: str(host_ip),
+                "ipv%u_dst" % host_ip.version: str(host_ip),
+                "actions": {"allow": 1},
+            }
+            rules_yaml.append({"rule": rule_yaml})
+        self.reload_conf(
+            {"acls": {1: {"exact_match": True, "rules": rules_yaml}}},
+            self.acl_config_file,  # pytype: disable=attribute-error
+            restart=True,
+            cold_start=False,
+        )
+        self.wait_until_matching_flow(
+            {"tp_src": len(host_ips), "ip_proto": 6, "dl_type": eth_type}, table_id=0
+        )
 
     def test_tuples(self):
         host_ips = list(itertools.islice(self.NET_BASE.hosts(), self.MAX_RULES))
@@ -3595,20 +3586,6 @@ vlans:
 
 
 class FaucetConfigReloadTest(FaucetConfigReloadTestBase):
-    def test_add_unknown_dp(self):
-        conf = self._get_faucet_conf()
-        conf["dps"]["unknown"] = {
-            "dp_id": int(self.rand_dpid()),
-            "hardware": "Open vSwitch",
-        }
-        self.reload_conf(
-            conf,
-            self.faucet_config_path,
-            restart=True,
-            cold_start=False,
-            change_expected=False,
-        )
-
     def test_tabs_are_bad(self):
         self._enable_event_log()
 
@@ -3737,43 +3714,6 @@ class FaucetConfigReloadTest(FaucetConfigReloadTestBase):
         )
         self.verify_tp_dst_blocked(5001, first_host, second_host)
         self.verify_tp_dst_notblocked(5002, first_host, second_host)
-
-
-class FaucetDeleteConfigReloadTest(FaucetConfigReloadTestBase):
-    def test_delete_interface(self):
-        # With all ports changed, we should cold start.
-        conf = self._get_faucet_conf()
-        del conf["dps"][self.DP_NAME]["interfaces"]
-        conf["dps"][self.DP_NAME]["interfaces"] = {
-            int(self.port_map["port_1"]): {
-                "native_vlan": 100,
-                "tagged_vlans": [200],
-            }
-        }
-        self.reload_conf(
-            conf,
-            self.faucet_config_path,
-            restart=True,
-            cold_start=True,
-            change_expected=True,
-        )
-
-
-class FaucetRouterConfigReloadTest(FaucetConfigReloadTestBase):
-    def test_router_config_reload(self):
-        conf = self._get_faucet_conf()
-        conf["routers"] = {
-            "router-1": {
-                "vlans": [100, 200],
-            }
-        }
-        self.reload_conf(
-            conf,
-            self.faucet_config_path,
-            restart=True,
-            cold_start=False,
-            change_expected=True,
-        )
 
 
 class FaucetConfigReloadAclTest(FaucetConfigReloadTestBase):
@@ -4825,7 +4765,7 @@ class FaucetUntaggedIPv4LACPMismatchTest(FaucetUntaggedIPv4LACPTest):
         )
 
 
-class FaucetUntaggedIPv4ControlPlaneFuzzTest(FaucetUntaggedTest):
+class FaucetUntaggedIPv4ControlPlaneFuzzTest(FaucetUntaggedBase):
     CONFIG_GLOBAL = """
 vlans:
     100:
@@ -4879,7 +4819,7 @@ vlans:
             self.flap_all_switch_ports()
 
 
-class FaucetUntaggedIPv4ControlPlaneTest(FaucetUntaggedTest):
+class FaucetUntaggedIPv4ControlPlaneTest(FaucetUntaggedBase):
     CONFIG_GLOBAL = """
 vlans:
     100:
@@ -4900,7 +4840,7 @@ vlans:
         self.verify_controller_fping(first_host, self.FAUCET_VIPV4, size=128)
 
 
-class FaucetUntaggedIPv6RATest(FaucetUntaggedTest):
+class FaucetUntaggedIPv6RATest(FaucetUntaggedBase):
     FAUCET_MAC = "0e:00:00:00:00:99"
 
     CONFIG_GLOBAL = """
@@ -4981,7 +4921,7 @@ vlans:
             )
 
 
-class FaucetUntaggedIPv6ControlPlaneFuzzTest(FaucetUntaggedTest):
+class FaucetUntaggedIPv6ControlPlaneFuzzTest(FaucetUntaggedBase):
     CONFIG_GLOBAL = """
 vlans:
     100:
@@ -5049,7 +4989,7 @@ vlans:
         note("test_fuzz_controller() complete")
 
 
-class FaucetUntaggedIPv6ControlPlaneTest(FaucetUntaggedTest):
+class FaucetUntaggedIPv6ControlPlaneTest(FaucetUntaggedBase):
     CONFIG_GLOBAL = """
 vlans:
     100:
@@ -5145,6 +5085,12 @@ acls:
             actions:
                 allow: 0
         - rule:
+            dl_type: 0x800
+            ip_proto: 6
+            tcp_dst: 1024/1024
+            actions:
+                allow: 0
+        - rule:
             actions:
                 allow: 1
 """
@@ -5161,15 +5107,13 @@ acls:
                 native_vlan: 100
 """
 
-    def test_port5001_blocked(self):
+    def test_untagged(self):
         self.ping_all_when_learned()
         first_host, second_host = self.hosts_name_ordered()[0:2]
         self.verify_tp_dst_blocked(5001, first_host, second_host)
-
-    def test_port5002_notblocked(self):
-        self.ping_all_when_learned()
-        first_host, second_host = self.hosts_name_ordered()[0:2]
         self.verify_tp_dst_notblocked(5002, first_host, second_host)
+        self.verify_tp_dst_blocked(1024, first_host, second_host, mask=1024)
+        self.verify_tp_dst_notblocked(1023, first_host, second_host, table_id=None)
 
 
 class FaucetUntaggedEgressACLTest(FaucetUntaggedTest):
@@ -5209,7 +5153,7 @@ acls:
                 native_vlan: 100
 """
 
-    def test_port5001_blocked(self):
+    def test_untagged(self):
         egress_acl_table = self.scrape_prometheus_var(
             "faucet_config_table_names", labels={"table_name": "egress_acl"}
         )
@@ -5221,54 +5165,9 @@ acls:
         self.verify_tp_dst_blocked(
             5001, first_host, second_host, table_id=egress_acl_table
         )
-
-    def test_port5002_notblocked(self):
-        egress_acl_table = self.scrape_prometheus_var(
-            "faucet_config_table_names", labels={"table_name": "egress_acl"}
-        )
-        self.ping_all_when_learned()
-        first_host, second_host = self.hosts_name_ordered()[0:2]
         self.verify_tp_dst_notblocked(
             5002, first_host, second_host, table_id=egress_acl_table
         )
-
-
-class FaucetUntaggedDPACLTest(FaucetUntaggedTest):
-    CONFIG_GLOBAL = """
-vlans:
-    100:
-        description: "untagged"
-acls:
-    1:
-        - rule:
-            dl_type: 0x800
-            ip_proto: 6
-            tcp_dst: 5002
-            actions:
-                allow: 1
-        - rule:
-            dl_type: 0x800
-            ip_proto: 6
-            tcp_dst: 5001
-            actions:
-                allow: 0
-        - rule:
-            actions:
-                allow: 1
-"""
-    CONFIG = """
-        dp_acls: [1]
-""" + CONFIG_BOILER_UNTAGGED
-
-    def test_port5001_blocked(self):
-        self.ping_all_when_learned()
-        first_host, second_host = self.hosts_name_ordered()[0:2]
-        self.verify_tp_dst_blocked(5001, first_host, second_host)
-
-    def test_port5002_notblocked(self):
-        self.ping_all_when_learned()
-        first_host, second_host = self.hosts_name_ordered()[0:2]
-        self.verify_tp_dst_notblocked(5002, first_host, second_host)
 
 
 class FaucetUntaggedNoReconfACLTest(FaucetUntaggedTest):
@@ -5324,85 +5223,6 @@ acls:
         self.verify_tp_dst_blocked(5001, first_host, second_host)
         self.wait_until_matching_flow(
             matches, table_id=self._PORT_ACL_TABLE, actions=[]
-        )
-
-
-class FaucetUntaggedACLTcpMaskTest(FaucetUntaggedACLTest):
-    CONFIG_GLOBAL = """
-vlans:
-    100:
-        description: "untagged"
-acls:
-    1:
-        - rule:
-            dl_type: 0x800
-            ip_proto: 6
-            tcp_dst: 5002
-            actions:
-                allow: 1
-        - rule:
-            dl_type: 0x800
-            ip_proto: 6
-            tcp_dst: 5001
-            actions:
-                allow: 0
-        - rule:
-            dl_type: 0x800
-            ip_proto: 6
-            # Match packets > 1023
-            tcp_dst: 1024/1024
-            actions:
-                allow: 0
-        - rule:
-            actions:
-                allow: 1
-"""
-
-    def test_port_gt1023_blocked(self):
-        self.ping_all_when_learned()
-        first_host, second_host = self.hosts_name_ordered()[0:2]
-        self.verify_tp_dst_blocked(1024, first_host, second_host, mask=1024)
-        self.verify_tp_dst_notblocked(1023, first_host, second_host, table_id=None)
-
-
-class FaucetUntaggedVLANACLTest(FaucetUntaggedTest):
-    CONFIG_GLOBAL = """
-acls:
-    1:
-        - rule:
-            dl_type: 0x800
-            ip_proto: 6
-            tcp_dst: 5001
-            actions:
-                allow: 0
-        - rule:
-            dl_type: 0x800
-            ip_proto: 6
-            tcp_dst: 5002
-            actions:
-                allow: 1
-        - rule:
-            actions:
-                allow: 1
-vlans:
-    100:
-        description: "untagged"
-        acl_in: 1
-"""
-    CONFIG = CONFIG_BOILER_UNTAGGED
-
-    def test_port5001_blocked(self):
-        self.ping_all_when_learned()
-        first_host, second_host = self.hosts_name_ordered()[0:2]
-        self.verify_tp_dst_blocked(
-            5001, first_host, second_host, table_id=self._VLAN_ACL_TABLE
-        )
-
-    def test_port5002_notblocked(self):
-        self.ping_all_when_learned()
-        first_host, second_host = self.hosts_name_ordered()[0:2]
-        self.verify_tp_dst_notblocked(
-            5002, first_host, second_host, table_id=self._VLAN_ACL_TABLE
         )
 
 
@@ -6164,7 +5984,7 @@ vlans:
         self.verify_ping_mirrored(first_host, second_host, mirror_host)
 
 
-class FaucetTaggedTest(FaucetTest):
+class FaucetTaggedBase(FaucetTest):
     N_UNTAGGED = 0
     N_TAGGED = 4
     LINKS_PER_HOST = 1
@@ -6188,6 +6008,10 @@ vlans:
             hw_dpid=self.hw_dpid,
         )
         self.start_net()
+
+
+class FaucetTaggedTest(FaucetTaggedBase):
+    """Check tagged VLAN forwarding."""
 
     def test_tagged(self):
         # Untagged traffic specifically dropped.
@@ -7209,7 +7033,7 @@ acls:
         )
 
 
-class FaucetTaggedIPv4ControlPlaneTest(FaucetTaggedTest):
+class FaucetTaggedIPv4ControlPlaneTest(FaucetTaggedBase):
     CONFIG_GLOBAL = """
 vlans:
     100:
@@ -7228,7 +7052,7 @@ vlans:
             self.one_ipv4_controller_ping(host)
 
 
-class FaucetTaggedIPv6ControlPlaneTest(FaucetTaggedTest):
+class FaucetTaggedIPv6ControlPlaneTest(FaucetTaggedBase):
     CONFIG_GLOBAL = """
 vlans:
     100:
@@ -7249,7 +7073,7 @@ vlans:
             self.one_ipv6_controller_ping(host)
 
 
-class FaucetTaggedICMPv6ACLTest(FaucetTaggedTest):
+class FaucetTaggedICMPv6ACLTest(FaucetTaggedBase):
     CONFIG_GLOBAL = """
 acls:
     1:
@@ -7304,7 +7128,7 @@ vlans:
         )
 
 
-class FaucetTaggedICMPv6OrderedACLTest(FaucetTaggedTest):
+class FaucetTaggedICMPv6OrderedACLTest(FaucetTaggedBase):
     CONFIG_GLOBAL = """
 acls:
     1:
@@ -9075,7 +8899,7 @@ acls:
         pass
 
 
-class FaucetConntrackMatchTest(FaucetUntaggedTest):
+class FaucetConntrackMatchTest(FaucetUntaggedBase):
     """Test that untracked TCP packets can be matched with conntrack and blocked"""
 
     SOFTWARE_ONLY = True
@@ -9132,7 +8956,7 @@ acls:
         )
 
 
-class FaucetConntrackCommitTest(FaucetUntaggedTest):
+class FaucetConntrackCommitTest(FaucetUntaggedBase):
     """Test that new TCP flows can be matched/tracked and commited to conntrack"""
 
     SOFTWARE_ONLY = True
@@ -9261,7 +9085,7 @@ acls:
 """
 
 
-class FaucetConntrackNATTest(FaucetUntaggedTest):
+class FaucetConntrackNATTest(FaucetUntaggedBase):
     """Test that conntrack NAT action rewrites source IP address"""
 
     SOFTWARE_ONLY = True
@@ -9606,9 +9430,6 @@ class FaucetBadFlowModTest(FaucetUntaggedTest):
             "match": {"in_port": 1},
             "actions": [{"type": "OUTPUT", "port": 2}],
         }
-
-    # For now, the flow_mods are reasonably well-formed but with
-    # parameters that are incorrect for the switch and for FAUCET
 
     def bad_dpid(self):
         """Return a random, bad dpid parameter"""

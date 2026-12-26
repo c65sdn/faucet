@@ -1486,7 +1486,7 @@ class DP(Conf):
                 deleted_routers (set): deleted routers.
                 changed_routers (set): changed routers.
         """
-        _, deleted_routers, added_routers, changed_routers, same_routers, _ = (
+        _, deleted_routers, added_routers, changed_routers, _, _ = (
             self._get_conf_changes(
                 logger, "router", self.routers, new_dp.routers, diff=True
             )

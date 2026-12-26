@@ -14,9 +14,9 @@ import os
 import networkx
 from networkx.generators.atlas import graph_atlas_g
 
-from clib.clib_mininet_test_main import test_main
-
 import fault_tolerance_tests
+
+from clib.clib_mininet_test_main import test_main
 
 
 def test_generator(func_graph, stack_roots):

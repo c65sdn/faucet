@@ -1295,7 +1295,7 @@ class ValveIPv4RouteManager(ValveRouteManager):
                     ofmsgs.extend(self.add_host_fib_route_from_pkt(now, pkt_meta))
         return ofmsgs
 
-    def _control_plane_time_exceeded_handler(self, pkt_meta, ipv4_pkt):
+    def _control_plane_time_exceeded_handler(self, pkt_meta):
         """Handle ICMP TTL expired packets"""
         ofmsgs = []
         src_ip = pkt_meta.l3_src
@@ -1335,7 +1335,7 @@ class ValveIPv4RouteManager(ValveRouteManager):
                 return []
             if pkt_meta.reason == valve_of.ofp.OFPR_INVALID_TTL:
                 time_exceeded_replies = self._control_plane_time_exceeded_handler(
-                    pkt_meta, ipv4_pkt
+                    pkt_meta
                 )
                 if time_exceeded_replies:
                     return time_exceeded_replies

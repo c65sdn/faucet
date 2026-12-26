@@ -18,10 +18,9 @@ import os
 import unittest
 from unittest import mock
 
-from http.server import HTTPServer, BaseHTTPRequestHandler
+from http.server import HTTPServer
 
 import requests
-from requests.exceptions import ReadTimeout
 
 from c65of.ofp_event import EventOFPMsgBase
 from c65of.lib import type_desc
@@ -248,17 +247,10 @@ class GaugePrometheusTests(unittest.TestCase):  # pytype: disable=module-attr
             stat_name = line[0:index].replace(prefix, "")
             # get the labels within {}
             x, y = index + 1, line.find("}")
-            labels = line[x:y].split(",")
-
-            for label in labels:
-                lab_name, lab_val = label.split("=", 1)
-                lab_val = lab_val.replace('"', "")
-                if lab_name == "dp_id":
-                    dp_id = int(lab_val, 16)
-                elif lab_name == "port":
-                    port_name = lab_val
-
-            key = (dp_id, port_name)
+            labels = dict(
+                label.replace('"', "").split("=", 1) for label in line[x:y].split(",")
+            )
+            key = (int(labels["dp_id"], 16), labels["port"])
             stat_val = line.split(" ")[-1]
             if key not in parsed_output:
                 parsed_output[key] = []

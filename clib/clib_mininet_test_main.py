@@ -666,7 +666,7 @@ def start_port_server(root_tmpdir, start_free_ports, min_free_ports):
         target=mininet_test_util.serve_ports,
         args=(ports_sock, start_free_ports, min_free_ports),
     )
-    ports_server.setDaemon(True)
+    ports_server.daemon = True
     ports_server.start()
     for _ in range(min_free_ports // 2):
         if os.path.exists(ports_sock):

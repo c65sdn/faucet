@@ -30,7 +30,6 @@ from bitstring import Bits
 
 from c65of import ofproto as ofp
 from c65of.ofproto import parser
-from c65of.ofproto import parser as ofp_parser
 from c65of.lib import addrconv
 
 CONTROLLER_PORT = 4294967293
@@ -334,11 +333,8 @@ class FakeOFTable:
             # and respond with an ofp_error_msg with
             # OFPET_FLOW_MOD_FAILED type and OFPFMFC_OVERLAP code.
             #
-            # Without the check overlap flag it seems like it is
-            # possible that we can have overlapping flow table
-            # entries which will cause ambiguous behaviour. This is
-            # obviously unnacceptable so we will assume this is
-            # always set
+            # Overlapping entries make matching ambiguous, so always
+            # behave as if the check overlap flag is set.
             for fte in table:
                 if flowmod.fte_matches(fte, strict=True):
                     table.remove(fte)
@@ -1109,15 +1105,11 @@ class FlowMod:
             result = value
             if mask is not None:
                 mask_str = mask
-        elif isinstance(value, int):
-            if key in self.HEX_FIELDS:
-                result = hex(value)
-                if mask is not None and mask != -1:
-                    mask_str = hex(mask)
-            else:
-                result = str(value)
-                if mask is not None and mask != -1:
-                    mask_str = str(mask)
+        else:
+            to_str = hex if key in self.HEX_FIELDS else str
+            result = to_str(value)
+            if mask is not None and mask != -1:
+                mask_str = to_str(mask)
         if mask_str:
             result += "/{}".format(mask_str)
         return result
@@ -1266,6 +1258,8 @@ def parse_args():
             command_args = parse_probe_args()
         elif args.command == "print":
             command_args = parse_print_args()
+        else:
+            raise ValueError("unknown command: %s" % args.command)
     except (KeyError, IndexError, ValueError, AttributeError) as err:
         print(err)
         arg_parser.print_help()
@@ -1278,7 +1272,7 @@ def _print(filename, **_kwargs):
     with open(filename, "r", encoding="utf-8") as file_handle:
         msg = json.load(file_handle)
     datapath = FakeRyuDp()
-    ofmsg = ofp_parser.ofp_msg_from_jsondict(datapath, msg)
+    ofmsg = parser.ofp_msg_from_jsondict(datapath, msg)
     table = FakeOFTable(1)
     table.apply_ofmsgs([ofmsg])
     print(table)
@@ -1289,7 +1283,7 @@ def probe(filename, packet):
     with open(filename, "r", encoding="utf-8") as file_handle:
         msg = json.load(file_handle)
     datapath = FakeRyuDp()
-    ofmsg = ofp_parser.ofp_msg_from_jsondict(datapath, msg)
+    ofmsg = parser.ofp_msg_from_jsondict(datapath, msg)
     table = FakeOFTable(1)
     table.apply_ofmsgs([ofmsg])
     instructions, out_packet = table.lookup(packet)

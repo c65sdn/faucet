@@ -183,9 +183,8 @@ class Valve:
         if labels is None:
             labels = self.dp.base_prom_labels()
         metrics_var = getattr(self.metrics, var)
-        label_values = [
-            labels[key] for key in metrics_var._labelnames
-        ]  # pylint: disable=protected-access
+        # pylint: disable-next=protected-access
+        label_values = [labels[key] for key in metrics_var._labelnames]
         metrics_var.remove(*label_values)
 
     def close_logs(self):

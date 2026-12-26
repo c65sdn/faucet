@@ -452,13 +452,13 @@ class ValvesManager:
         self.metrics.of_packet_ins.labels(  # pylint: disable=no-member
             **valve.dp.base_prom_labels()
         ).inc()
-        if valve.rate_limit_packet_ins(now):
-            return
         pkt_meta = valve.parse_pkt_meta(msg)
         if pkt_meta is None:
             self.metrics.of_unexpected_packet_ins.labels(  # pylint: disable=no-member
                 **valve.dp.base_prom_labels()
             ).inc()
+            return
+        if valve.rate_limit_packet_ins(now, pkt_meta):
             return
         with self.metrics.faucet_packet_in_secs.labels(  # pylint: disable=no-member
             **valve.dp.base_prom_labels()

@@ -20,6 +20,7 @@
 
 from collections import namedtuple
 from functools import partial
+from types import SimpleNamespace
 import cProfile
 import copy
 import difflib
@@ -2866,11 +2867,29 @@ meters:
         def test_packet_in_rate(self):
             """Test packet in rate limit triggers."""
             valve = self.valves_manager.valves[self.DP_ID]
-            now = self.mock_time(10)
-            for _ in range(valve.dp.ignore_learn_ins * 2 + 1):
-                if valve.rate_limit_packet_ins(now):
-                    return
-            self.fail("packet in rate limit not triggered")
+            count = 2 * valve.dp.ignore_learn_ins
+            start = int(self.mock_time(10)) + 1
+            same_second = [start + i / count for i in range(count)]
+            one_per_second = [start + 1 + i for i in range(count)]
+            one_in_limit = [
+                i % valve.dp.ignore_learn_ins == 0 for i in range(1, count + 1)
+            ]
+
+            def limited(times, eth_type=ether.ETH_TYPE_IP, **port):
+                port = SimpleNamespace(**{"stack": None, "lacp": 0, **port})
+                pkt_meta = SimpleNamespace(port=port, eth_type=eth_type)
+                return [valve.rate_limit_packet_ins(now, pkt_meta) for now in times]
+
+            self.assertEqual(one_in_limit, limited(same_second))
+            self.assertFalse(any(limited(one_per_second)))
+            for eth_type, port in (
+                (ether.ETH_TYPE_LLDP, {"stack": {"port": 1}}),
+                (ether.ETH_TYPE_SLOW, {"lacp": 1}),
+            ):
+                start += 2 * count
+                same_second = [start + i / count for i in range(count)]
+                self.assertFalse(any(limited(same_second, eth_type, **port)))
+                self.assertEqual(one_in_limit, limited(same_second, eth_type))
 
         def test_ofdescstats_handler(self):
             """Test OFDescStatsReply handler."""

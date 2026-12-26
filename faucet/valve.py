@@ -1099,10 +1099,24 @@ class Valve:
             return route_manager.control_plane_handler(now, pkt_meta)
         return []
 
-    def rate_limit_packet_ins(self, now):
-        """Return True if too many packet ins this second."""
-        if self._last_packet_in_sec != now:
-            self._last_packet_in_sec = now
+    def rate_limit_packet_ins(self, now, pkt_meta):
+        """Return True if too many packet ins this second.
+
+        Losing LLDP or LACP could take down a working stack or LACP port, so
+        those are never limited.
+
+        Args:
+            now (float): current epoch time.
+            pkt_meta (PacketMeta): packet for control plane.
+        """
+        port = pkt_meta.port
+        if (port.stack and pkt_meta.eth_type == valve_of.ether.ETH_TYPE_LLDP) or (
+            port.lacp and pkt_meta.eth_type == valve_of.ether.ETH_TYPE_SLOW
+        ):
+            return False
+        now_sec = int(now)
+        if self._last_packet_in_sec != now_sec:
+            self._last_packet_in_sec = now_sec
             self._packet_in_count_sec = 0
         self._packet_in_count_sec += 1
         if self.dp.ignore_learn_ins:

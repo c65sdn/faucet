@@ -217,7 +217,10 @@ class ValveTable:  # pylint: disable=too-many-arguments,too-many-instance-attrib
                     )
                     # If no goto present, this is the last set of actions that can take place
                     if not goto_present and not recirc_present:
-                        instruction.actions = self._trim_actions(instruction.actions)
+                        # Instructions are cached and shared, so must not be changed.
+                        instruction = valve_of.apply_actions(
+                            self._trim_actions(instruction.actions)
+                        )
                     # Always drop an apply actions instruction with no actions.
                     if not instruction.actions:
                         continue

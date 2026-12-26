@@ -7,8 +7,8 @@ import sys
 
 import afl
 from c65of import dpset
-from faucet import faucet
 import fake_packet
+from faucet import faucet
 
 ROUNDS = 1
 logging.disable(logging.CRITICAL)

@@ -4,8 +4,8 @@
 
 import sys
 from c65of import dpset
-from faucet import faucet
 import fake_packet
+from faucet import faucet
 
 
 def main():

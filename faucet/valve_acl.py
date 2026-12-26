@@ -111,7 +111,7 @@ def rewrite_vlan(acl_table, output_dict):
     return vlan_actions
 
 
-def build_ct_actions(acl_table, ct_dict):
+def build_ct_actions(ct_dict):
     """Build conntrack action from ACL rule"""
 
     if "clear" in ct_dict and ct_dict["clear"]:
@@ -258,7 +258,7 @@ def build_acl_entry(
                 if not allow and output_port is not None:
                     continue
             if "ct" in attrib_value:
-                ct_action = build_ct_actions(acl_table, attrib_value["ct"])
+                ct_action = build_ct_actions(attrib_value["ct"])
                 acl_act.append(ct_action)
 
             if allow:

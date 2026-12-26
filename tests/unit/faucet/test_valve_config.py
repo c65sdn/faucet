@@ -1647,9 +1647,8 @@ dps:
             if total_tt_prop < 20:
                 for valve in self.valves_manager.valves.values():
                     for table in valve.dp.tables.values():
-                        cache_info = (
-                            table._trim_inst.cache_info()
-                        )  # pylint: disable=protected-access
+                        # pylint: disable-next=protected-access
+                        cache_info = table._trim_inst.cache_info()
                         self.assertGreater(
                             cache_info.hits, cache_info.misses, msg=cache_info
                         )

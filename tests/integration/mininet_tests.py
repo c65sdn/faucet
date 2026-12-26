@@ -2279,9 +2279,8 @@ class FaucetSanityTest(FaucetUntaggedTest):
         # TODO: fix expected in next scapy release, > 2.4.5.
         exception = False
         try:
-            scapy.all.send(
-                scapy.all.fuzz(scapy.all.Ether())
-            )  # pylint: disable=no-member
+            # pylint: disable-next=no-member
+            scapy.all.send(scapy.all.fuzz(scapy.all.Ether()))
         except Exception as e:  # pylint: disable=broad-except
             error("%s:" % self._test_name(), e)
             exception = True
@@ -2995,35 +2994,34 @@ vlans:
         first_host, second_host = self.hosts_name_ordered()[:2]
         all_learned_mac_ports = {}
 
+        def add_macvlans(base, count):
+            mac_intfs = []
+            mac_ips = []
+            learned_mac_ports = {}
+            for i in range(base, base + count):
+                mac_intf = "mac%u" % i
+                mac_intfs.append(mac_intf)
+                mac_ipv4 = "10.0.0.%u" % i
+                self.add_macvlan(second_host, mac_intf, ipa=mac_ipv4)
+                macvlan_mac = self.get_mac_of_intf(mac_intf, second_host)
+                learned_mac_ports[macvlan_mac] = self.port_map["port_2"]
+                mac_ips.append((mac_ipv4, macvlan_mac))
+            return (mac_intfs, mac_ips, learned_mac_ports)
+
+        def down_macvlans(macvlans):
+            down_cmds = ["link set dev %s down" % macvlan for macvlan in macvlans]
+            second_host.run_ip_batch(down_cmds)
+
+        def learn_then_down_hosts(base, count):
+            mac_intfs, mac_ips, learned_mac_ports = add_macvlans(base, count)
+            self.verify_hosts_learned(
+                first_host, second_host, mac_ips, learned_mac_ports
+            )
+            down_macvlans(mac_intfs)
+            return learned_mac_ports
+
         # learn batches of hosts, then down them
         for base in (10, 20, 30):
-
-            def add_macvlans(base, count):
-                mac_intfs = []
-                mac_ips = []
-                learned_mac_ports = {}
-                for i in range(base, base + count):
-                    mac_intf = "mac%u" % i
-                    mac_intfs.append(mac_intf)
-                    mac_ipv4 = "10.0.0.%u" % i
-                    self.add_macvlan(second_host, mac_intf, ipa=mac_ipv4)
-                    macvlan_mac = self.get_mac_of_intf(mac_intf, second_host)
-                    learned_mac_ports[macvlan_mac] = self.port_map["port_2"]
-                    mac_ips.append((mac_ipv4, macvlan_mac))
-                return (mac_intfs, mac_ips, learned_mac_ports)
-
-            def down_macvlans(macvlans):
-                down_cmds = ["link set dev %s down" % macvlan for macvlan in macvlans]
-                second_host.run_ip_batch(down_cmds)
-
-            def learn_then_down_hosts(base, count):
-                mac_intfs, mac_ips, learned_mac_ports = add_macvlans(base, count)
-                self.verify_hosts_learned(
-                    first_host, second_host, mac_ips, learned_mac_ports
-                )
-                down_macvlans(mac_intfs)
-                return learned_mac_ports
-
             learned_mac_ports = learn_then_down_hosts(base, 5)
             all_learned_mac_ports.update(learned_mac_ports)
 
@@ -6611,7 +6609,6 @@ vlans:
                 [mininet_test_util.timeout_cmd("python3 %s &" % bcast_script, 180)],
             )
         for vlan in self.NEW_VIDS:
-            vlan_int = "%s.%u" % (host.intf_root_name, vid)
             vlan_hosts_learned = self.scrape_prometheus_var(
                 "vlan_hosts_learned", {"vlan": str(vlan)}
             )

@@ -187,7 +187,6 @@ class HandshakeTestCase(unittest.TestCase):  # pytype: disable=module-attr
             except OSError:
                 time.sleep(0.1)
         self.fail("faucet never listened on %u\n%s" % (self.port, self._output()))
-        return None
 
     def _output(self):
         self.output.flush()

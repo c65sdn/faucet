@@ -362,7 +362,7 @@ class FaucetSwitch(OVSSwitch):
     def attach(self, intf):
         "Attach an interface and set its port"
         super().attach(intf)
-        # This should be done in Mininet, but we do it for now
+        # Mininet does not request an OpenFlow port number itself.
         port = self.ports[intf]
         self.cmd("ovs-vsctl set Interface", intf, "ofport_request=%s" % port)
 
@@ -739,7 +739,7 @@ socket_timeout=15
             tls_cargs.append(("--ryu-ofp-ssl-listen-port=%u" % ofctl_port))
         return " ".join(tls_cargs)
 
-    def _command(self, env, name, args):
+    def _command(self, env, args):
         """Wrap controller startup command in shell script with environment."""
         env_vars = []
         for var, val in sorted(env.items()):
@@ -932,7 +932,7 @@ class FAUCET(BaseFAUCET):
             controller_intf,
             controller_ipv6,
             cargs=cargs,
-            command=self._command(env, name, " ".join(self.START_ARGS)),
+            command=self._command(env, " ".join(self.START_ARGS)),
             port=port,
             **kwargs,
         )
@@ -967,7 +967,7 @@ class Gauge(BaseFAUCET):
             controller_intf,
             controller_ipv6,
             cargs=self._tls_cargs(port, ctl_privkey, ctl_cert, ca_certs),
-            command=self._command(env, name, "--gauge"),
+            command=self._command(env, "--gauge"),
             port=port,
             **kwargs,
         )

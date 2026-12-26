@@ -2386,7 +2386,7 @@ class FaucetSingleMCLAGComplexTest(FaucetTopoTestBase):
         dst_host = self.host_information[1]["host"]
         # Detect initial broadcast ARP
         tcpdump_filter = (
-            "arp and ether src 0e:00:00:00:00:99 " "and ether dst ff:ff:ff:ff:ff:ff"
+            "arp and ether src 0e:00:00:00:00:99 and ether dst ff:ff:ff:ff:ff:ff"
         )
         # Count the number of links that contained the broadcast ARP packet
         except_count = 0

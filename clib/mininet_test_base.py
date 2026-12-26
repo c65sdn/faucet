@@ -78,6 +78,7 @@ class FaucetTestBase(unittest.TestCase):
     LADVD = "ladvd -e lo -t -f"
     ONEMBPS = 1024 * 1024
     DB_TIMEOUT = 5
+    OFCTL_TIMEOUT = 30
     STAT_RELOAD = ""
     EVENT_SOCK_HEARTBEAT = ""
 
@@ -598,10 +599,7 @@ class FaucetTestBase(unittest.TestCase):
                 self.verify_no_exception(controller_env["GAUGE_EXCEPTION_LOG"])
         oferrors = ""
         for controller_env in self.env.values():
-            if "FAUCET_LOG" in controller_env:
-                logfile = controller_env["FAUCET_LOG"]
-            elif "GAUGE_LOG" in controller_env:
-                logfile = controller_env["GAUGE_LOG"]
+            logfile = controller_env.get("FAUCET_LOG") or controller_env["GAUGE_LOG"]
             oldlogfile = ".".join((logfile, "old"))
             if os.path.exists(oldlogfile):
                 logfile = oldlogfile
@@ -875,13 +873,14 @@ class FaucetTestBase(unittest.TestCase):
             req,
         )
 
-    @staticmethod
-    def _ofctl(req, params=None):
+    def _ofctl(self, req, params=None):
         if params is None:
             params = {}
         try:
-            ofctl_result = requests.get(req, params=params).json()
-        except (requests.exceptions.ConnectionError, ValueError):
+            ofctl_result = requests.get(
+                req, params=params, timeout=self.OFCTL_TIMEOUT
+            ).json()
+        except (requests.exceptions.RequestException, ValueError):
             # ValueError covers JSONDecodeError when the REST endpoint
             # is up but answers with an empty/non-JSON body (e.g. while
             # the controller is still starting). _ofctl_get retries on None.
@@ -904,10 +903,10 @@ class FaucetTestBase(unittest.TestCase):
         for i in range(timeout):
             try:
                 ofctl_result = requests.post(
-                    self._ofctl_rest_url(req), json=params
+                    self._ofctl_rest_url(req), json=params, timeout=self.OFCTL_TIMEOUT
                 ).json()
                 return ofctl_result[int_dpid]
-            except (ValueError, TypeError, requests.exceptions.ConnectionError):
+            except (ValueError, TypeError, requests.exceptions.RequestException):
                 # Didn't get valid JSON, try again
                 if i < (timeout - 1):
                     time.sleep(1)
@@ -935,6 +934,7 @@ class FaucetTestBase(unittest.TestCase):
                 "config": str(config),
                 "mask": str(mask),
             },
+            timeout=self.OFCTL_TIMEOUT,
         )
         # ofctl doesn't use barriers, so cause port_mod to be sent.
         self.get_port_stats_from_dpid(int_dpid, port_no)

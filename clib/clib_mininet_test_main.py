@@ -1000,7 +1000,7 @@ def parse_args():
     )
 
 
-def test_main(modules, serial_override=None):
+def test_main(modules):
     """Test main."""
 
     print("testing module %s" % modules)
@@ -1023,10 +1023,6 @@ def test_main(modules, serial_override=None):
         loglevel,
         profile,
     ) = parse_args()
-
-    if serial_override is not None:
-        print("overriding serial to ", serial_override)
-        serial = serial_override
 
     setLogLevel(loglevel)
 

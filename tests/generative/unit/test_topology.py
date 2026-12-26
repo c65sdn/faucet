@@ -29,20 +29,8 @@ from networkx.generators.atlas import graph_atlas_g
 
 from clib.valve_test_lib import ValveTestBases
 
-from clib.config_generator import FaucetFakeOFTopoGenerator
+from clib.config_generator import StableDPIDTopoGenerator
 from faucet.config_parser_util import yaml_load, yaml_dump
-
-
-class StableDPIDTopoGenerator(FaucetFakeOFTopoGenerator):
-    """Topology in which a switch index always has the same DPID.
-
-    A reload between topologies is then a change to existing switches, rather
-    than the replacement of every switch by one FAUCET has never seen.
-    """
-
-    def rand_sequential_dpid(self, i):
-        """Return the DPID for a switch index"""
-        return str(i + 1)
 
 
 class ValveGenerativeBase(ValveTestBases.ValveTestNetwork):

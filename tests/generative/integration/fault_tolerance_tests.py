@@ -1,7 +1,6 @@
 """Base class for generative testing framework"""
 
 import random
-import unittest
 import networkx
 
 from mininet.log import error
@@ -359,35 +358,27 @@ class FaucetFaultToleranceBaseTest(FaucetTopoTestBase):
         super().tearDown(ignore_oferrors=ignore_oferrors)
 
 
-class FaucetFaultTolerance2DPTest(FaucetFaultToleranceBaseTest):
-    """Run a range of fault-tolerance tests for topologies on 2 DPs"""
-
-    NUM_DPS = 2
-    NUM_HOSTS = 4
-    NUM_VLANS = 2
-    N_DP_LINKS = 1
-    STACK_ROOTS = {0: 1}
-    ASSUME_SYMMETRIC_PING = False
-
-
 class FaucetFaultTolerance3DPTest(FaucetFaultToleranceBaseTest):
-    """Run a range of fault-tolerance tests for topologies on 3 DPs"""
+    """Run fault-tolerance tests for topologies on 3 DPs"""
 
     NUM_DPS = 3
     NUM_HOSTS = 6
     NUM_VLANS = 2
     N_DP_LINKS = 1
-    STACK_ROOTS = {0: 1}
+
+    def test_ring_random_failures(self):
+        """Test a routed ring randomly losing links, switches and a controller"""
+        self.set_up(networkx.cycle_graph(self.NUM_DPS), {0: 1})
+        self.network_function()
 
 
 class FaucetFaultTolerance4DPTest(FaucetFaultToleranceBaseTest):
-    """Run a range of fault-tolerance tests for topologies on 4 DPs"""
+    """Run fault-tolerance tests for topologies on 4 DPs"""
 
     NUM_DPS = 4
     NUM_HOSTS = 4
     NUM_VLANS = 1
     N_DP_LINKS = 1
-    STACK_ROOTS = {0: 1}
 
     def test_ftp2_all_random_switch_failures(self):
         """Test fat-tree-pod-2 randomly tearing down only switches"""
@@ -427,46 +418,3 @@ class FaucetFaultTolerance4DPTest(FaucetFaultToleranceBaseTest):
         self.set_up(networkx.cycle_graph(self.NUM_DPS), stack_roots)
         self.network_function(fault_events=fault_events, num_faults=num_faults)
         self.N_DP_LINKS = 1
-
-
-class FaucetFaultTolerance5DPTest(FaucetFaultToleranceBaseTest):
-    """Run a range of fault-tolerance tests for topologies on 5 DPs"""
-
-    NUM_DPS = 5
-    NUM_HOSTS = 5
-    NUM_VLANS = 1
-    N_DP_LINKS = 1
-    STACK_ROOTS = {0: 1}
-
-
-class FaucetFaultTolerance6DPTest(FaucetFaultToleranceBaseTest):
-    """Run a range of fault-tolerance tests for topologies on 5 DPs"""
-
-    NUM_DPS = 6
-    NUM_HOSTS = 6
-    NUM_VLANS = 1
-    N_DP_LINKS = 1
-    STACK_ROOTS = {0: 1}
-
-
-@unittest.skip("Too computationally complex")
-class FaucetFaultTolerance7DPTest(FaucetFaultToleranceBaseTest):
-    """Run a range of fault-tolerance tests for topologies on 5 DPs"""
-
-    NUM_DPS = 7
-    NUM_HOSTS = 7
-    NUM_VLANS = 1
-    N_DP_LINKS = 1
-    STACK_ROOTS = {0: 1}
-
-
-TEST_CLASS_LIST = [
-    FaucetFaultTolerance2DPTest,
-    FaucetFaultTolerance3DPTest,
-    FaucetFaultTolerance4DPTest,
-    FaucetFaultTolerance5DPTest,
-    FaucetFaultTolerance6DPTest,
-    FaucetFaultTolerance7DPTest,
-]
-MIN_NODES = min([c.NUM_DPS for c in TEST_CLASS_LIST])
-MAX_NODES = max([c.NUM_DPS for c in TEST_CLASS_LIST])

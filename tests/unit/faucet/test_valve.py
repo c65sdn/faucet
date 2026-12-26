@@ -534,43 +534,48 @@ vlans:
         self.verify_expiry()
 
     def test_lacp_flap(self):
-        """Test LACP handles state 0->1->0."""
+        """Test LACP handles state 0->1->0, repeatedly, and reports each change."""
         valve = self.valves_manager.valves[self.DP_ID]
         test_port = 1
         labels = self.port_labels(test_port)
         self.assertEqual(1, int(self.get_prom("port_lacp_state", labels=labels)))
         self.assertFalse(valve.dp.ports[1].non_stack_forwarding())
-        self.rcv_packet(
-            test_port,
-            0,
-            {
-                "actor_system": "0e:00:00:00:00:02",
-                "partner_system": FAUCET_MAC,
-                "eth_dst": slow.SLOW_PROTOCOL_MULTICAST,
-                "eth_src": "0e:00:00:00:00:02",
-                "actor_state_synchronization": 1,
-            },
-        )
-        self.assertEqual(3, int(self.get_prom("port_lacp_state", labels=labels)))
-        self.assertTrue(valve.dp.ports[1].non_stack_forwarding())
-        self.learn_hosts()
-        self.verify_expiry()
-        self.rcv_packet(
-            test_port,
-            0,
-            {
-                "actor_system": "0e:00:00:00:00:02",
-                "partner_system": FAUCET_MAC,
-                "eth_dst": slow.SLOW_PROTOCOL_MULTICAST,
-                "eth_src": "0e:00:00:00:00:02",
-                "actor_state_synchronization": 0,
-            },
-        )
-        self.assertEqual(5, int(self.get_prom("port_lacp_state", labels=labels)))
-        self.assertFalse(valve.dp.ports[1].non_stack_forwarding())
-        self.assertEqual(
-            4, int(self.get_prom("port_lacp_state_change_count_total", labels=labels))
-        )
+        for flap in range(1, 4):
+            for synchronized, state in ((1, 3), (0, 5)):
+                self.get_events()
+                self.rcv_packet(
+                    test_port,
+                    0,
+                    {
+                        "actor_system": "0e:00:00:00:00:02",
+                        "partner_system": FAUCET_MAC,
+                        "eth_dst": slow.SLOW_PROTOCOL_MULTICAST,
+                        "eth_src": "0e:00:00:00:00:02",
+                        "actor_state_synchronization": synchronized,
+                    },
+                )
+                self.assertEqual(
+                    state, int(self.get_prom("port_lacp_state", labels=labels))
+                )
+                self.assertEqual(
+                    bool(synchronized), valve.dp.ports[1].non_stack_forwarding()
+                )
+                changes = [
+                    event["LAG_CHANGE"]
+                    for event in self.get_events()
+                    if "LAG_CHANGE" in event
+                ]
+                self.assertEqual(
+                    [(test_port, state)],
+                    [(change["port_no"], change["state"]) for change in changes],
+                )
+                self.assertIn("role", changes[0])
+                if synchronized:
+                    self.learn_hosts()
+            self.assertEqual(
+                1 + 2 * flap,
+                int(self.get_prom("port_lacp_state_change_count_total", labels=labels)),
+            )
 
     def test_lacp_timeout(self):
         """Test LACP comes up and then times out."""

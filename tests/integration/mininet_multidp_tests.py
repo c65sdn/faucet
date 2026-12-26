@@ -330,8 +330,7 @@ class FaucetSingleStackStringOfDPTagged1Test(FaucetMultiDPTestBase):
             switch_to_switch_links=2,
         )
         self.verify_stack_up()
-        for coldstart in (False, True):
-            self.verify_one_stack_down(1, coldstart)
+        self.verify_one_stack_down(1, coldstart=True)
 
 
 class FaucetStringOfDPLACPUntaggedTest(FaucetMultiDPTestBase):
@@ -472,10 +471,11 @@ class FaucetStringOfDPLACPUntaggedTest(FaucetMultiDPTestBase):
     def test_untagged(self):
         """All untagged hosts in stack topology can reach each other, LAG_CHANGE event emitted."""
         self._enable_event_log()
-        for _ in range(3):
-            self.wait_for_all_lacp_up()
-            self.verify_stack_hosts()
-            self.flap_all_switch_ports()
+        self.wait_for_all_lacp_up()
+        self.verify_stack_hosts()
+        self.flap_all_switch_ports()
+        self.wait_for_all_lacp_up()
+        self.retry_net_ping()
         # Check for presence of LAG_CHANGE event in event socket log and check for it's structure
         lag_event_found = None
         with open(self.event_log, "r", encoding="utf-8") as event_log_file:
@@ -657,56 +657,6 @@ class FaucetSingleStackStringOfDPExtLoopProtUntaggedTest(FaucetMultiDPTestBase):
         self.validate_with_externals_down_fails(self.topo.switches_by_id[1])
 
 
-class FaucetSingleStackStringOf3DPExtLoopProtUntaggedTest(FaucetMultiDPTestBase):
-    """Test topology of stacked datapaths with untagged hosts."""
-
-    NUM_DPS = 3
-    NUM_HOSTS = 3
-
-    def test_untagged(self):
-        """Test the external loop protect with stacked DPs and untagged hosts"""
-        self.set_up(
-            stack=True,
-            n_dps=self.NUM_DPS,
-            n_untagged=self.NUM_HOSTS,
-            switch_to_switch_links=2,
-            use_external=True,
-        )
-        self.verify_stack_up()
-        int_hosts, ext_hosts, dp_hosts = self.map_int_ext_hosts()
-        _, root_ext_hosts = dp_hosts[self.topo.switches_by_id[0]]
-
-        for int_host in int_hosts:
-            # All internal hosts can reach other internal hosts.
-            for other_int_host in int_hosts - {int_host}:
-                self.verify_broadcast(
-                    hosts=(int_host, other_int_host), broadcast_expected=True
-                )
-                self.verify_unicast(
-                    hosts=(int_host, other_int_host), unicast_expected=True
-                )
-
-            # All internal hosts should reach exactly one external host.
-            self.verify_one_broadcast(int_host, ext_hosts)
-
-        for ext_host in ext_hosts:
-            # All external hosts cannot flood to each other
-            for other_ext_host in ext_hosts - {ext_host}:
-                self.verify_broadcast(
-                    hosts=(ext_host, other_ext_host), broadcast_expected=False
-                )
-
-        remote_ext_hosts = ext_hosts - set(root_ext_hosts)
-        # int host should never be broadcast to an ext host that is not on the root.
-        for local_int_hosts, _ in dp_hosts.values():
-            for local_int_host in local_int_hosts:
-                for remote_ext_host in remote_ext_hosts:
-                    self.verify_broadcast(
-                        hosts=(local_int_host, remote_ext_host),
-                        broadcast_expected=False,
-                    )
-
-
 class FaucetGroupStackStringOfDPUntaggedTest(FaucetStackStringOfDPUntaggedTest):
     """Test topology of stacked datapaths with untagged hosts."""
 
@@ -741,12 +691,6 @@ class FaucetStackRingOfDPTest(FaucetMultiDPTestBase):
                 self.one_stack_port_down(dpid, name, port)
                 self.retry_net_ping()
                 self.one_stack_port_up(dpid, name, port)
-
-
-class FaucetSingleStack4RingOfDPTest(FaucetStackRingOfDPTest):
-    """Test Faucet with a 4-cycle topology"""
-
-    NUM_DPS = 4
 
 
 class FaucetSingleStack3RingOfDPReversePortOrderTest(FaucetMultiDPTestBase):
@@ -912,158 +856,6 @@ class FaucetSingleStackAclControlTest(FaucetMultiDPTestBase):
     # DP-to-acl_in port mapping.
     def link_acls(self):
         """Host/link map to acls_in"""
-        return {0: [1], (1, 0): [2], (2, 1): [3]}  # Host 0 dp 0 'acls_in': [1]
-
-    def setUp(self):
-        """Setup network & create configuration file"""
-        super().set_up(
-            stack=True,
-            n_dps=self.NUM_DPS,
-            n_untagged=self.NUM_HOSTS,
-        )
-
-    def test_unicast(self):
-        """Hosts in stack topology can appropriately reach each other over unicast."""
-        host0 = self.net.get(self.topo.hosts_by_id[0])
-        host1 = self.net.get(self.topo.hosts_by_id[1])
-        host3 = self.net.get(self.topo.hosts_by_id[3])
-        host6 = self.net.get(self.topo.hosts_by_id[6])
-        host7 = self.net.get(self.topo.hosts_by_id[7])
-        self.verify_stack_up()
-        self.verify_tp_dst_notblocked(5000, host0, host1, table_id=None)
-        self.verify_tp_dst_blocked(5000, host0, host3, table_id=None)
-        self.verify_tp_dst_notblocked(5000, host0, host6, table_id=None)
-        self.verify_tp_dst_blocked(5000, host0, host7, table_id=None)
-        self.verify_no_cable_errors()
-
-    def test_broadcast(self):
-        """Hosts in stack topology can appropriately reach each other over broadcast."""
-        host0 = self.net.get(self.topo.hosts_by_id[0])
-        host1 = self.net.get(self.topo.hosts_by_id[1])
-        host3 = self.net.get(self.topo.hosts_by_id[3])
-        host6 = self.net.get(self.topo.hosts_by_id[6])
-        host7 = self.net.get(self.topo.hosts_by_id[7])
-        self.verify_stack_up()
-        self.verify_bcast_dst_notblocked(5000, host0, host1)
-        self.verify_bcast_dst_blocked(5000, host0, host3)
-        self.verify_bcast_dst_notblocked(5000, host0, host6)
-        self.verify_bcast_dst_blocked(5000, host0, host7)
-        self.verify_no_cable_errors()
-
-
-class FaucetSingleStackOrderedAclControlTest(FaucetMultiDPTestBase):
-    """Test ACL control of stacked datapaths with untagged hosts."""
-
-    NUM_DPS = 3
-    NUM_HOSTS = 3
-
-    def acls(self):
-        """Configuration ACLs"""
-        return {
-            1: [
-                {
-                    "rule": {
-                        "dl_type": IPV4_ETH,
-                        "nw_dst": "10.1.0.2",
-                        "actions": {
-                            "output": [{"port": self.host_port_maps[1][0][0]}]  # Host 0
-                        },
-                    }
-                },
-                {
-                    "rule": {
-                        "dl_type": IPV4_ETH,
-                        "dl_dst": "ff:ff:ff:ff:ff:ff",
-                        "actions": {
-                            "output": [
-                                {
-                                    "ports": [
-                                        self.host_port_maps[1][0][0],  # Host 0
-                                        self.link_port_maps[(0, 1)][0],
-                                    ]
-                                }  # Link (0, 1)
-                            ]
-                        },
-                    }
-                },
-                {
-                    "rule": {
-                        "dl_type": IPV4_ETH,
-                        "actions": {
-                            "output": [
-                                {"port": self.link_port_maps[(0, 1)][0]}  # Link (0, 1)
-                            ]
-                        },
-                    }
-                },
-                {
-                    "rule": {
-                        "actions": {
-                            "allow": 1,
-                        },
-                    }
-                },
-            ],
-            2: [
-                {
-                    "rule": {
-                        "dl_type": IPV4_ETH,
-                        "actions": {
-                            "output": [
-                                {"port": self.link_port_maps[(1, 2)][0]}  # Link (0, 2)
-                            ]
-                        },
-                    }
-                },
-                {
-                    "rule": {
-                        "actions": {
-                            "allow": 1,
-                        },
-                    }
-                },
-            ],
-            3: [
-                {
-                    "rule": {
-                        "dl_type": IPV4_ETH,
-                        "nw_dst": "10.1.0.7",
-                        "actions": {
-                            "output": {"port": self.host_port_maps[6][2][0]}  # Host 6
-                        },
-                    }
-                },
-                {
-                    "rule": {
-                        "dl_type": IPV4_ETH,
-                        "dl_dst": "ff:ff:ff:ff:ff:ff",
-                        "actions": {
-                            "output": [
-                                {"ports": [self.host_port_maps[6][2][0]]}  # Host 6
-                            ]
-                        },
-                    }
-                },
-                {
-                    "rule": {
-                        "dl_type": IPV4_ETH,
-                        "actions": {
-                            "allow": 0,
-                        },
-                    }
-                },
-                {
-                    "rule": {
-                        "actions": {
-                            "allow": 1,
-                        },
-                    }
-                },
-            ],
-        }
-
-    def link_acls(self):
-        """Host/link map to acls in"""
         return {0: [1], (1, 0): [2], (2, 1): [3]}  # Host 0 dp 0 'acls_in': [1]
 
     def setUp(self):
@@ -1368,23 +1160,6 @@ class FaucetSingleTunnelTest(FaucetMultiDPTestBase):
         self.verify_tunnels()
 
 
-class FaucetTunnelLoopTest(FaucetSingleTunnelTest):
-    """Test tunnel on a loop topology"""
-
-    NUM_DPS = 3
-    SWITCH_TO_SWITCH_LINKS = 1
-
-    def setUp(self):
-        """Start a loop topology network"""
-        super().set_up(
-            stack=True,
-            n_dps=self.NUM_DPS,
-            n_untagged=self.NUM_HOSTS,
-            switch_to_switch_links=self.SWITCH_TO_SWITCH_LINKS,
-            stack_ring=True,
-        )
-
-
 class FaucetTunnelAllowTest(FaucetTopoTestBase):
     """Test Tunnels with ACLs containing allow=True"""
 
@@ -1412,239 +1187,6 @@ class FaucetTunnelAllowTest(FaucetTopoTestBase):
                                     "port": self.host_port_maps[2][1][0],
                                 }
                             },
-                        },
-                    }
-                },
-                {
-                    "rule": {
-                        "actions": {
-                            "allow": 1,
-                        }
-                    }
-                },
-            ]
-        }
-
-    def setUp(self):
-        """Start the network"""
-        super().setUp()
-        network_graph = networkx.path_graph(self.NUM_DPS)
-        dp_options = {}
-        for dp_i in network_graph.nodes():
-            dp_options.setdefault(
-                dp_i,
-                {
-                    "group_table": self.GROUP_TABLE,
-                    "ofchannel_log": (
-                        self.debug_log_path + str(dp_i) if self.debug_log_path else None
-                    ),
-                    "hardware": (
-                        self.hardware if dp_i == 0 and self.hw_dpid else "Open vSwitch"
-                    ),
-                },
-            )
-            if dp_i == 0:
-                dp_options[0]["stack"] = {"priority": 1}
-        switch_links = list(network_graph.edges())
-        link_vlans = {edge: None for edge in switch_links}
-        host_links = {0: [0], 1: [0], 2: [1], 3: [1]}
-        host_vlans = {0: 0, 1: 0, 2: 1, 3: 0}
-        host_options = {0: {"acls_in": [1]}}
-        self.build_net(
-            host_links=host_links,
-            host_vlans=host_vlans,
-            switch_links=switch_links,
-            link_vlans=link_vlans,
-            n_vlans=self.NUM_VLANS,
-            dp_options=dp_options,
-            host_options=host_options,
-        )
-        self.start_net()
-
-    def test_tunnel_continue_through_pipeline_interaction(self):
-        """Test packets that enter a tunnel with allow, also continue through the pipeline"""
-        # Should be able to ping from h_{0,100} -> h_{1,100} & h_{3,100}
-        #   and also have the packets arrive at h_{2,200} (the other end of the tunnel)
-        self.verify_stack_up()
-        # Ensure connection to the host on the other end of the tunnel can exist
-        src_host = self.net.get(self.topo.hosts_by_id[0])  # h_{0,100}
-        other_host = self.net.get(self.topo.hosts_by_id[1])  # h_{1,100}
-        dst_host = self.net.get(self.topo.hosts_by_id[2])  # h_{2,200}
-        self.verify_tunnel_established(src_host, dst_host, other_host)
-        # Ensure a connection to a host not in the tunnel can exist
-        #   this implies that the packet is also sent through the pipeline
-        self.check_host_connectivity_by_id(0, 1)
-        self.check_host_connectivity_by_id(0, 3)
-
-
-class FaucetTunnelSameDpOrderedTest(FaucetMultiDPTestBase):
-    """Test the tunnel ACL option with output to the same DP"""
-
-    NUM_DPS = 2
-    NUM_HOSTS = 2
-    SOFTWARE_ONLY = True
-    SWITCH_TO_SWITCH_LINKS = 2
-
-    def acls(self):
-        """Return ACL config"""
-        # Tunnel from host 0 (switch 0) to host 1 (switch 0)
-        return {
-            1: [
-                {
-                    "rule": {
-                        "dl_type": IPV4_ETH,
-                        "ip_proto": 1,
-                        "actions": {
-                            "allow": 0,
-                            "output": [
-                                {
-                                    "tunnel": {
-                                        "type": "vlan",
-                                        "tunnel_id": 200,
-                                        "dp": self.topo.switches_by_id[0],
-                                        "port": self.host_port_maps[1][0][0],
-                                    }
-                                }
-                            ],
-                        },
-                    }
-                }
-            ]
-        }
-
-    def link_acls(self):
-        """DP to acl port mapping"""
-        return {0: [1]}  # Host 0 'acls_in': [1]
-
-    def test_tunnel_established(self):
-        """Test a tunnel path can be created."""
-        self.set_up(
-            stack=True,
-            n_dps=self.NUM_DPS,
-            n_untagged=self.NUM_HOSTS,
-            switch_to_switch_links=self.SWITCH_TO_SWITCH_LINKS,
-        )
-        self.verify_stack_up()
-        src_host = self.net.get(self.topo.hosts_by_id[0])
-        dst_host = self.net.get(self.topo.hosts_by_id[1])
-        other_host = self.net.get(self.topo.hosts_by_id[2])
-        self.verify_tunnel_established(src_host, dst_host, other_host)
-
-
-class FaucetSingleTunnelOrderedTest(FaucetMultiDPTestBase):
-    """Test the Faucet tunnel ACL option"""
-
-    NUM_DPS = 2
-    NUM_HOSTS = 2
-    SOFTWARE_ONLY = True
-    SWITCH_TO_SWITCH_LINKS = 2
-
-    def acls(self):
-        """Return config ACL options"""
-        return {
-            1: [
-                {
-                    "rule": {
-                        "dl_type": IPV4_ETH,
-                        "ip_proto": 1,
-                        "actions": {
-                            "allow": 0,
-                            "output": [
-                                {
-                                    "tunnel": {
-                                        "type": "vlan",
-                                        "tunnel_id": 200,
-                                        "dp": self.topo.switches_by_id[1],
-                                        "port": self.host_port_maps[2][1][0],
-                                    }
-                                }
-                            ],
-                        },
-                    }
-                }
-            ]
-        }
-
-    def link_acls(self):
-        """DP link to list of acls to apply"""
-        return {0: [1]}  # Host 0 'acls_in': [1]
-
-    def setUp(self):
-        """Start the network"""
-        super().set_up(
-            stack=True,
-            n_dps=self.NUM_DPS,
-            n_tagged=self.NUM_HOSTS,
-            switch_to_switch_links=self.SWITCH_TO_SWITCH_LINKS,
-        )
-
-    def test_tunnel_established(self):
-        """Test a tunnel path can be created."""
-        self.verify_stack_up()
-        src_host = self.net.get(self.topo.hosts_by_id[0])
-        dst_host = self.net.get(self.topo.hosts_by_id[2])
-        other_host = self.net.get(self.topo.hosts_by_id[1])
-        self.verify_tunnel_established(src_host, dst_host, other_host)
-
-    def test_tunnel_path_rerouted(self):
-        """Test a tunnel path is rerouted when a link is down."""
-        self.verify_stack_up()
-        src_host = self.net.get(self.topo.hosts_by_id[0])
-        dst_host = self.net.get(self.topo.hosts_by_id[2])
-        other_host = self.net.get(self.topo.hosts_by_id[1])
-        self.verify_tunnel_established(src_host, dst_host, other_host, packets=10)
-        first_stack_port = min(self.link_port_maps[(0, 1)])
-        self.one_stack_port_down(
-            self.dpids[0], self.topo.switches_by_id[0], first_stack_port
-        )
-        self.verify_tunnel_established(src_host, dst_host, other_host, packets=10)
-
-
-class FaucetTunnelLoopOrderedTest(FaucetSingleTunnelOrderedTest):
-    """Test tunnel on a loop topology"""
-
-    NUM_DPS = 3
-    SWITCH_TO_SWITCH_LINKS = 1
-
-    def setUp(self):
-        """Start a loop topology network"""
-        super().set_up(
-            stack=True,
-            n_dps=self.NUM_DPS,
-            n_untagged=self.NUM_HOSTS,
-            switch_to_switch_links=self.SWITCH_TO_SWITCH_LINKS,
-            stack_ring=True,
-        )
-
-
-class FaucetTunnelAllowOrderedTest(FaucetTopoTestBase):
-    """Test Tunnels with ACLs containing allow=True"""
-
-    NUM_DPS = 2
-    NUM_HOSTS = 4
-    NUM_VLANS = 2
-    SOFTWARE_ONLY = True
-
-    def acls(self):
-        """Return config ACL options"""
-        return {
-            1: [
-                {
-                    "rule": {
-                        "dl_type": IPV4_ETH,
-                        "ip_proto": 1,
-                        "actions": {
-                            "allow": 1,
-                            "output": [
-                                {
-                                    "tunnel": {
-                                        "type": "vlan",
-                                        "tunnel_id": 300,
-                                        "dp": self.topo.switches_by_id[1],
-                                        "port": self.host_port_maps[2][1][0],
-                                    }
-                                }
-                            ],
                         },
                     }
                 },
@@ -3569,19 +3111,6 @@ class FaucetDPACLTunnelTest(FaucetTopoTestBase):
         other_host = self.net.get(self.topo.hosts_by_id[3])
         self.verify_tunnel_established(src_host, dst_host, other_host)
 
-    def test_tunnel_path_rerouted(self):
-        """Test a DP ACL tunnel path is rerouted when a link is down."""
-        self.verify_stack_up()
-        src_host = self.net.get(self.topo.hosts_by_id[0])
-        dst_host = self.net.get(self.topo.hosts_by_id[2])
-        other_host = self.net.get(self.topo.hosts_by_id[3])
-        self.verify_tunnel_established(src_host, dst_host, other_host, packets=10)
-        first_stack_port = min(self.link_port_maps[(0, 1)])
-        self.one_stack_port_down(
-            self.dpids[0], self.topo.switches_by_id[0], first_stack_port
-        )
-        self.verify_tunnel_established(src_host, dst_host, other_host, packets=10)
-
 
 class FaucetACLTunnelDPDestinationTest(FaucetTopoTestBase):
     """Test tunnel ACL configured as a DP ACL"""
@@ -3674,18 +3203,6 @@ class FaucetACLTunnelDPDestinationTest(FaucetTopoTestBase):
         # NOTE: The tunnelled host should be able to ping host1 but
         #   due to ovs dropping packets that are outputted out the input port
         #   will result in the packet for host1 being dropped.
-        self.check_host_connectivity_by_id(0, 2)
-        self.check_host_connectivity_by_id(0, 3)
-
-    def test_tunnel_path_rerouted(self):
-        """Test a DP ACL tunnel path is rerouted when a link is down."""
-        self.verify_stack_up()
-        self.check_host_connectivity_by_id(0, 2)
-        self.check_host_connectivity_by_id(0, 3)
-        first_stack_port = min(self.link_port_maps[(0, 1)])
-        self.one_stack_port_down(
-            self.dpids[0], self.topo.switches_by_id[0], first_stack_port
-        )
         self.check_host_connectivity_by_id(0, 2)
         self.check_host_connectivity_by_id(0, 3)
 

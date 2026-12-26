@@ -75,7 +75,7 @@ EXTERNAL_DEPENDENCIES = (
     ),
     ("lsof", ["-v"], r"lsof version", r"revision: (\d+\.\d+(\.\d+)?)\n", "4.86"),
     ("mn", ["--version"], r"\d+\.\d+.\d+", r"(\d+\.\d+).\d+", "2.2"),
-    ("exabgp", ["--version"], "ExaBGP", r"ExaBGP : (\d+\.\d+).\d+", "4.0"),
+    ("exabgp", ["version"], "ExaBGP", r"ExaBGP : (\d+\.\d+).\d+", "4.0"),
     ("curl", ["--version"], "libcurl", r"curl (\d+\.\d+).\d+", "7.3"),
     ("ladvd", ["-h"], "ladvd", r"ladvd version (\d+\.\d+)\.\d+", "0.9"),
     ("iperf", ["--version"], "iperf", r"iperf version (\d+\.\d+)\.\d+", "2.0"),
@@ -1000,7 +1000,7 @@ def parse_args():
     )
 
 
-def test_main(modules, serial_override=None):
+def test_main(modules):
     """Test main."""
 
     print("testing module %s" % modules)
@@ -1023,10 +1023,6 @@ def test_main(modules, serial_override=None):
         loglevel,
         profile,
     ) = parse_args()
-
-    if serial_override is not None:
-        print("overriding serial to ", serial_override)
-        serial = serial_override
 
     setLogLevel(loglevel)
 

@@ -21,6 +21,8 @@ import sys
 import argparse
 import json
 import ast
+import bisect
+import functools
 import heapq
 import pprint
 
@@ -224,6 +226,46 @@ class FakeOFNetwork:
                 sys.stderr.write("\n")
         return found
 
+    def deliver(self, match, src_dpid, down_ports=frozenset()):
+        """
+        Forward a packet through every switch until all copies leave the network
+        Args:
+            match (dict): A dictionary keyed by header field names with values
+            src_dpid: The DP ID of the switch where the packet enters
+            down_ports: (dp_id, port number) of each port that drops its output
+        Returns:
+            tuple: list of (dp_id, port number, packet) for each copy output to a
+                non-stack port, and the same for each copy sent to the controller
+        """
+        delivered = []
+        packet_ins = []
+        pending = [(src_dpid, match, frozenset())]
+        while pending:
+            dp_id, pkt, path = pending.pop()
+            hop = (dp_id, frozenset(pkt.items()))
+            if hop in path:
+                raise FakeOFTableException("loop at DP %s: %s" % (dp_id, pkt))
+            path |= {hop}
+            ports = self.valves_manager.valves[dp_id].dp.ports
+            for out_port, out_pkts in self.tables[dp_id].get_port_outputs(pkt).items():
+                if out_port == ofp.OFPP_CONTROLLER:
+                    packet_ins.extend((dp_id, pkt["in_port"], out) for out in out_pkts)
+                    continue
+                if out_port == IN_PORT:
+                    out_port = pkt["in_port"]
+                elif out_port == pkt["in_port"]:
+                    continue
+                if out_port not in ports or (dp_id, out_port) in down_ports:
+                    continue
+                stack = ports[out_port].stack
+                for out_pkt in out_pkts:
+                    if stack:
+                        peer = {**out_pkt, "in_port": stack["port"].number}
+                        pending.append((stack["dp"].dp_id, peer, path))
+                    else:
+                        delivered.append((dp_id, out_port, out_pkt))
+        return delivered, packet_ins
+
     def table_state(self, dp_id):
         """Return tuple of table hash & table str"""
         return self.tables[dp_id].table_state()
@@ -256,17 +298,7 @@ class FakeOFTable:
         """Return a host of the tables"""
         return hash(
             tuple(
-                tuple(
-                    sorted(
-                        table,
-                        key=lambda x: (
-                            x.priority,
-                            tuple(
-                                (k, str(v)) for k, v in sorted(x.match_values.items())
-                            ),
-                        ),
-                    )
-                )
+                tuple(sorted(table, key=lambda flowmod: flowmod.sort_key))
                 for table in self.tables
             )
         )
@@ -335,7 +367,13 @@ class FakeOFTable:
             #
             # Overlapping entries make matching ambiguous, so always
             # behave as if the check overlap flag is set.
-            for fte in table:
+            def order(fte):
+                return -fte.priority
+
+            start = bisect.bisect_left(table, order(flowmod), key=order)
+            end = bisect.bisect_right(table, order(flowmod), key=order)
+            peers = table[start:end]
+            for fte in peers:
                 if flowmod.fte_matches(fte, strict=True):
                     table.remove(fte)
                     break
@@ -343,7 +381,7 @@ class FakeOFTable:
                     raise FakeOFTableException(
                         "Overlapping flowmods {} and {}".format(flowmod, fte)
                     )
-            table.append(flowmod)
+            bisect.insort(table, flowmod, key=order)
 
         def _del(table, flowmod):
             removals = [fte for fte in table if flowmod.fte_matches(fte)]
@@ -359,12 +397,12 @@ class FakeOFTable:
         def _modify(table, flowmod):
             for fte in table:
                 if flowmod.fte_matches(fte):
-                    fte.instructions = flowmod.instructions
+                    fte.replace_instructions(flowmod.instructions)
 
         def _modify_strict(table, flowmod):
             for fte in table:
                 if flowmod.fte_matches(fte, strict=True):
-                    fte.instructions = flowmod.instructions
+                    fte.replace_instructions(flowmod.instructions)
                     break
 
         _flowmod_handlers = {
@@ -445,7 +483,6 @@ class FakeOFTable:
                     continue
                 if isinstance(ofmsg, parser.OFPFlowMod):
                     self._apply_flowmod(ofmsg)
-                    self.sort_tables()
                     continue
                 if isinstance(ofmsg, parser.OFPFlowStatsReply):
                     self._apply_flowstats(ofmsg)
@@ -870,18 +907,7 @@ class FakeOFTable:
         for table_id, table in enumerate(self.tables):
             string += "\n----- Table %u -----\n" % (table_id)
             string += "\n".join(
-                [
-                    str(flowmod)
-                    for flowmod in sorted(
-                        table,
-                        key=lambda x: (
-                            x.priority,
-                            tuple(
-                                (k, str(v)) for k, v in sorted(x.match_values.items())
-                            ),
-                        ),
-                    )
-                ]
+                [str(flowmod) for flowmod in sorted(table, key=lambda x: x.sort_key)]
             )
         return string
 
@@ -934,6 +960,32 @@ class FlowMod:
             val = self.match_to_bits(key, val) & mask
             self.match_values[key] = val
             self.match_masks[key] = mask
+
+    @functools.cached_property
+    def sort_key(self):
+        """Key that orders flows by priority, then by match"""
+        return (
+            self.priority,
+            tuple((key, str(val)) for key, val in sorted(self.match_values.items())),
+        )
+
+    @functools.cached_property
+    def _hash(self):
+        return hash(
+            (
+                self.priority,
+                tuple(sorted(self.match_values.items())),
+                tuple(sorted(self.match_masks.items())),
+                self.out_port,
+                str(self.instructions),
+            )
+        )
+
+    def replace_instructions(self, instructions):
+        """Change the instructions, and forget what was derived from the old ones"""
+        self.instructions = instructions
+        self.__dict__.pop("_hash", None)
+        self.__dict__.pop("_text", None)
 
     def validate_instructions(self):
         instruction_types = set()
@@ -1022,7 +1074,9 @@ class FlowMod:
                     return False
         return True
 
-    def match_to_bits(self, key, val):
+    @classmethod
+    @functools.lru_cache(maxsize=65536)
+    def match_to_bits(cls, key, val):
         """convert match fields and masks to bits objects.
 
         this allows for masked matching. Converting all match fields to the
@@ -1036,11 +1090,11 @@ class FlowMod:
                 return Bits(int=-1, length=length)
             return Bits.from_bytes(conv(val), length=length)
 
-        if key in self.MAC_MATCH_FIELDS:
+        if key in cls.MAC_MATCH_FIELDS:
             return _val_to_bits(addrconv.mac.text_to_bin, val, 48)
-        if key in self.IPV4_MATCH_FIELDS:
+        if key in cls.IPV4_MATCH_FIELDS:
             return _val_to_bits(addrconv.ipv4.text_to_bin, val, 32)
-        if key in self.IPV6_MATCH_FIELDS:
+        if key in cls.IPV6_MATCH_FIELDS:
             return _val_to_bits(addrconv.ipv6.text_to_bin, val, 128)
         return Bits(int=int(val), length=64)
 
@@ -1068,15 +1122,7 @@ class FlowMod:
         )
 
     def __hash__(self):
-        return hash(
-            (
-                self.priority,
-                tuple(sorted(self.match_values.items())),
-                tuple(sorted(self.match_masks.items())),
-                self.out_port,
-                str(self.instructions),
-            )
-        )
+        return self._hash
 
     def _pretty_field_str(self, key, value, mask=None):
         mask_str = ""
@@ -1143,6 +1189,10 @@ class FlowMod:
         return result
 
     def __str__(self):
+        return self._text
+
+    @functools.cached_property
+    def _text(self):
         result = "Priority: {0} | Match: ".format(self.priority)
 
         for key in sorted(self.match_values.keys()):

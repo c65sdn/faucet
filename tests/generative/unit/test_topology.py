@@ -29,7 +29,7 @@ from networkx.generators.atlas import graph_atlas_g
 
 from clib.valve_test_lib import ValveTestBases
 
-from clib.config_generator import FaucetFakeOFTopoGenerator
+from clib.config_generator import StableDPIDTopoGenerator
 from faucet.config_parser_util import yaml_load, yaml_dump
 
 
@@ -102,7 +102,7 @@ class ValveGenerativeBase(ValveTestBases.ValveTestNetwork):
                 dp_options[dp_i]["stack"] = {"priority": 1}
         switch_links = list(network_graph.edges()) * self.SWITCH_TO_SWITCH_LINKS
         link_vlans = {link: None for link in switch_links}
-        topo = FaucetFakeOFTopoGenerator(
+        topo = StableDPIDTopoGenerator(
             "ovstype",
             "portsock",
             "testname",

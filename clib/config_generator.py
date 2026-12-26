@@ -613,9 +613,20 @@ class FaucetTopoGenerator(Topo):
 class FaucetFakeOFTopoGenerator(FaucetTopoGenerator):
     """Generates Faucet topologies for Unittests"""
 
-    # NOTE: For now, we dont actually create the objects for the unittests
-    #   so we can leave them as they are in the FaucetTopoGenerator function
+    # Unit tests only read the topology, so the Mininet node classes are never started.
     @staticmethod
     def dp_dpid(i):
         """DP DPID"""
         return "%u" % (i + 1)
+
+
+class StableDPIDTopoGenerator(FaucetFakeOFTopoGenerator):
+    """Topology in which a switch index always has the same DPID.
+
+    A reload between topologies is then a change to existing switches, rather
+    than the replacement of every switch by one FAUCET has never seen.
+    """
+
+    def rand_sequential_dpid(self, i):
+        """Return the DPID for a switch index"""
+        return str(i + 1)

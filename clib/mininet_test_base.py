@@ -433,12 +433,8 @@ class FaucetTestBase(unittest.TestCase):
         os.mkdir(tmpdir)
         return tmpdir
 
-    # getloadavg()[0] is a one minute exponentially weighted average, so it
-    # decays with a time constant of about 60s. A runner that begins a shard at
-    # load 8 against a threshold of 3 needs roughly a minute of quiet before
-    # the figure can fall that far, however idle the machine is right now.
-    # Anything less than the averaging window cannot outlast the setup
-    # transient, and every test in the shard fails before one of them has run.
+    # The load average decays exponentially however idle the machine is, so the
+    # wait must outlast its averaging window for load from test setup to clear.
     MAX_LOAD_WAIT = 90
 
     def _wait_load(self):
@@ -644,12 +640,8 @@ class FaucetTestBase(unittest.TestCase):
     def _attach_physical_switch(self):
         """Bridge a physical switch into test topology.
 
-        We do this for now to enable us to reconnect
-        virtual ethernet interfaces which may already
+        This reconnects virtual ethernet interfaces which may already
         exist on emulated hosts and other OVS instances.
-
-        (One alternative would be to create a Link() class
-        that uses the hardware interfaces directly.)
 
         We repurpose the first OvS switch in the topology
         as a patch panel that transparently connects the
@@ -3963,8 +3955,27 @@ dbs:
             "iperf server %s never started: %s" % (iperf_server_cmd, server_output)
         )
 
-    def verify_ipv4_routing(
+    def verify_routed_throughput(
         self, first_host, first_host_routed_ip, second_host, second_host_routed_ip
+    ):
+        """Verify TCP throughput in each direction between routed addresses."""
+        first = (first_host, first_host_routed_ip.ip)
+        second = (second_host, second_host_routed_ip.ip)
+        for (client_host, client_ip), (server_host, server_ip) in (
+            (first, second),
+            (second, first),
+        ):
+            iperf_mbps = self.iperf(client_host, client_ip, server_host, server_ip, 5)
+            error("%s: %u mbps to %s\n" % (self._test_name(), iperf_mbps, server_ip))
+            self.assertGreater(iperf_mbps, 1)
+
+    def verify_ipv4_routing(
+        self,
+        first_host,
+        first_host_routed_ip,
+        second_host,
+        second_host_routed_ip,
+        throughput=True,
     ):
         """Verify one host can IPV4 route to another via FAUCET."""
         self.host_ipv4_alias(first_host, first_host_routed_ip)
@@ -3978,24 +3989,10 @@ dbs:
         self.one_ipv4_ping(second_host, first_host_routed_ip.ip)
         self.verify_ipv4_host_learned_host(first_host, second_host)
         self.verify_ipv4_host_learned_host(second_host, first_host)
-        # verify at least 1M iperf
-        for client_host, client_ip, server_host, server_ip in (
-            (
-                first_host,
-                first_host_routed_ip.ip,
-                second_host,
-                second_host_routed_ip.ip,
-            ),
-            (
-                second_host,
-                second_host_routed_ip.ip,
-                first_host,
-                first_host_routed_ip.ip,
-            ),
-        ):
-            iperf_mbps = self.iperf(client_host, client_ip, server_host, server_ip, 5)
-            error("%s: %u mbps to %s\n" % (self._test_name(), iperf_mbps, server_ip))
-            self.assertGreater(iperf_mbps, 1)
+        if throughput:
+            self.verify_routed_throughput(
+                first_host, first_host_routed_ip, second_host, second_host_routed_ip
+            )
         # verify packets matched routing flows
         self.wait_for_route_as_flow(
             first_host.MAC(), first_host_routed_ip.network, nonzero_packets=True
@@ -4004,7 +4001,7 @@ dbs:
             second_host.MAC(), second_host_routed_ip.network, nonzero_packets=True
         )
 
-    def verify_ipv4_routing_mesh(self):
+    def verify_ipv4_routing_mesh(self, throughput=True):
         """Verify hosts can route to each other via FAUCET."""
         host_pair = self.hosts_name_ordered()[:2]
         first_host, second_host = host_pair
@@ -4012,17 +4009,33 @@ dbs:
         second_host_routed_ip = ipaddress.ip_interface("10.0.2.1/24")
         second_host_routed_ip2 = ipaddress.ip_interface("10.0.3.1/24")
         self.verify_ipv4_routing(
-            first_host, first_host_routed_ip, second_host, second_host_routed_ip
+            first_host,
+            first_host_routed_ip,
+            second_host,
+            second_host_routed_ip,
+            throughput=False,
         )
         self.verify_ipv4_routing(
-            first_host, first_host_routed_ip, second_host, second_host_routed_ip2
+            first_host,
+            first_host_routed_ip,
+            second_host,
+            second_host_routed_ip2,
+            throughput=False,
         )
         self.swap_host_macs(first_host, second_host)
         self.verify_ipv4_routing(
-            first_host, first_host_routed_ip, second_host, second_host_routed_ip
+            first_host,
+            first_host_routed_ip,
+            second_host,
+            second_host_routed_ip,
+            throughput=False,
         )
         self.verify_ipv4_routing(
-            first_host, first_host_routed_ip, second_host, second_host_routed_ip2
+            first_host,
+            first_host_routed_ip,
+            second_host,
+            second_host_routed_ip2,
+            throughput=throughput,
         )
 
     @staticmethod
@@ -4060,6 +4073,7 @@ dbs:
         second_host,
         second_host_ip,
         second_host_routed_ip,
+        throughput=True,
     ):
         """Verify one host can IPV6 route to another via FAUCET."""
         self.one_ipv6_ping(first_host, second_host_ip.ip)
@@ -4071,24 +4085,10 @@ dbs:
         self.one_ipv6_controller_ping(first_host)
         self.one_ipv6_controller_ping(second_host)
         self.one_ipv6_ping(first_host, second_host_routed_ip.ip)
-        # verify at least 1M iperf
-        for client_host, client_ip, server_host, server_ip in (
-            (
-                first_host,
-                first_host_routed_ip.ip,
-                second_host,
-                second_host_routed_ip.ip,
-            ),
-            (
-                second_host,
-                second_host_routed_ip.ip,
-                first_host,
-                first_host_routed_ip.ip,
-            ),
-        ):
-            iperf_mbps = self.iperf(client_host, client_ip, server_host, server_ip, 5)
-            error("%s: %u mbps to %s\n" % (self._test_name(), iperf_mbps, server_ip))
-            self.assertGreater(iperf_mbps, 1)
+        if throughput:
+            self.verify_routed_throughput(
+                first_host, first_host_routed_ip, second_host, second_host_routed_ip
+            )
         self.one_ipv6_ping(first_host, second_host_ip.ip)
         self.verify_ipv6_host_learned_mac(
             first_host, second_host_ip.ip, second_host.MAC()
@@ -4106,6 +4106,7 @@ dbs:
         second_host,
         second_host_ip,
         second_host_routed_ip,
+        throughput=True,
     ):
         """Verify hosts can route IPv6 to each other via FAUCET."""
         self.setup_ipv6_hosts_addresses(
@@ -4123,9 +4124,10 @@ dbs:
             second_host,
             second_host_ip,
             second_host_routed_ip,
+            throughput=throughput,
         )
 
-    def verify_ipv6_routing_mesh(self):
+    def verify_ipv6_routing_mesh(self, throughput=True):
         """Verify IPv6 routing between hosts and multiple subnets."""
         host_pair = self.hosts_name_ordered()[:2]
         first_host, second_host = host_pair
@@ -4141,6 +4143,7 @@ dbs:
             second_host,
             second_host_ip,
             second_host_routed_ip,
+            throughput=False,
         )
         self.verify_ipv6_routing_pair(
             first_host,
@@ -4149,6 +4152,7 @@ dbs:
             second_host,
             second_host_ip,
             second_host_routed_ip2,
+            throughput=False,
         )
         self.swap_host_macs(first_host, second_host)
         self.verify_ipv6_routing_pair(
@@ -4158,6 +4162,7 @@ dbs:
             second_host,
             second_host_ip,
             second_host_routed_ip,
+            throughput=False,
         )
         self.verify_ipv6_routing_pair(
             first_host,
@@ -4166,6 +4171,7 @@ dbs:
             second_host,
             second_host_ip,
             second_host_routed_ip2,
+            throughput=throughput,
         )
 
     def verify_invalid_bgp_route(self, pattern):

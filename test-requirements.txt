@@ -1,5 +1,4 @@
 -r requirements.txt
-bitstring>=5.0.0
 codecov
 concurrencytest
 debian-inspector

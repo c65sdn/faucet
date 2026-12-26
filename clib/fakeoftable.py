@@ -28,8 +28,6 @@ import pprint
 
 from collections import OrderedDict
 
-from bitstring import Bits
-
 from c65of import ofproto as ofp
 from c65of.ofproto import parser
 from c65of.lib import addrconv
@@ -956,8 +954,8 @@ class FlowMod:
             else:
                 mask = -1
 
-            mask = self.match_to_bits(key, mask)
-            val = self.match_to_bits(key, val) & mask
+            mask = self.field_to_int(key, mask)
+            val = self.field_to_int(key, val) & mask
             self.match_values[key] = val
             self.match_masks[key] = mask
 
@@ -966,7 +964,7 @@ class FlowMod:
         """Key that orders flows by priority, then by match"""
         return (
             self.priority,
-            tuple((key, str(val)) for key, val in sorted(self.match_values.items())),
+            tuple(sorted(self.match_values.items())),
         )
 
     @functools.cached_property
@@ -1024,9 +1022,7 @@ class FlowMod:
         for key, val in self.match_values.items():
             if key not in pkt_dict:
                 return False
-            val_bits = self.match_to_bits(key, pkt_dict[key])
-            mask = self.match_masks[key]
-            if (val_bits & mask) != (val & mask):
+            if self.field_to_int(key, pkt_dict[key]) & self.match_masks[key] != val:
                 return False
         return True
 
@@ -1075,41 +1071,35 @@ class FlowMod:
         return True
 
     @classmethod
-    @functools.lru_cache(maxsize=65536)
-    def match_to_bits(cls, key, val):
-        """convert match fields and masks to bits objects.
-
-        this allows for masked matching. Converting all match fields to the
-        same object simplifies things (eg __str__).
-        """
-        if isinstance(val, Bits):
-            return val
-
-        def _val_to_bits(conv, val, length):
-            if val == -1:
-                return Bits(int=-1, length=length)
-            return Bits.from_bytes(conv(val), length=length)
-
+    def _address_format(cls, key):
+        """Return the converters and byte length of an address field, or None"""
         if key in cls.MAC_MATCH_FIELDS:
-            return _val_to_bits(addrconv.mac.text_to_bin, val, 48)
+            return addrconv.mac, 6
         if key in cls.IPV4_MATCH_FIELDS:
-            return _val_to_bits(addrconv.ipv4.text_to_bin, val, 32)
+            return addrconv.ipv4, 4
         if key in cls.IPV6_MATCH_FIELDS:
-            return _val_to_bits(addrconv.ipv6.text_to_bin, val, 128)
-        return Bits(int=int(val), length=64)
+            return addrconv.ipv6, 16
+        return None
 
-    def bits_to_str(self, key, val):
-        if key in self.MAC_MATCH_FIELDS:
-            result = addrconv.mac.bin_to_text(val.tobytes())
-        elif key in self.IPV4_MATCH_FIELDS:
-            result = addrconv.ipv4.bin_to_text(val.tobytes())
-        elif key in self.IPV6_MATCH_FIELDS:
-            result = addrconv.ipv6.bin_to_text(val.tobytes())
-        elif key in self.HEX_FIELDS:
-            result = str(val.hex.lstrip("0"))
-        else:
-            result = str(val.int)
-        return result
+    @classmethod
+    @functools.lru_cache(maxsize=65536)
+    def field_to_int(cls, key, val):
+        """Convert a match field or mask to an integer, where a full mask is -1"""
+        address = cls._address_format(key)
+        if address is None or isinstance(val, int):
+            return int(val)
+        conv, length = address
+        val = int.from_bytes(conv.text_to_bin(val), "big")
+        return val if val != (1 << 8 * length) - 1 else -1
+
+    @classmethod
+    def field_to_str(cls, key, val):
+        """Convert a match field or mask from an integer to text"""
+        address = cls._address_format(key)
+        if address is None:
+            return "%x" % val if key in cls.HEX_FIELDS else str(val)
+        conv, length = address
+        return conv.bin_to_text((val % (1 << 8 * length)).to_bytes(length, "big"))
 
     def __lt__(self, other):
         return self.priority < other.priority
@@ -1124,40 +1114,18 @@ class FlowMod:
     def __hash__(self):
         return self._hash
 
-    def _pretty_field_str(self, key, value, mask=None):
-        mask_str = ""
-        value_int = value
-        mask_int = mask
-        if isinstance(value, Bits):
-            value_int = value.int
-        if isinstance(mask, Bits):
-            mask_int = mask.int  # pytype: disable=attribute-error
-        elif mask is None:
-            mask_int = -1
+    def _pretty_field_str(self, key, value, mask=-1):
         if key == "vlan_vid":
-            if value_int & ofp.OFPVID_PRESENT == 0:
-                result = "vlan untagged"
-            elif key == "vlan_vid" and mask_int == ofp.OFPVID_PRESENT:
-                result = "vlan tagged"
-            else:
-                result = str(value_int ^ ofp.OFPVID_PRESENT)
-                if mask_int != -1:
-                    mask_str = str(mask_int ^ ofp.OFPVID_PRESENT)
-        elif isinstance(value, Bits):
-            result = self.bits_to_str(key, value)
-            if mask is not None and mask_int != -1:
-                mask_str = self.bits_to_str(key, mask)
-        elif isinstance(value, str):
-            result = value
-            if mask is not None:
-                mask_str = mask
-        else:
-            to_str = hex if key in self.HEX_FIELDS else str
-            result = to_str(value)
-            if mask is not None and mask != -1:
-                mask_str = to_str(mask)
-        if mask_str:
-            result += "/{}".format(mask_str)
+            if value & ofp.OFPVID_PRESENT == 0:
+                return "vlan untagged"
+            if mask == ofp.OFPVID_PRESENT:
+                return "vlan tagged"
+            value ^= ofp.OFPVID_PRESENT
+            if mask != -1:
+                mask ^= ofp.OFPVID_PRESENT
+        result = self.field_to_str(key, value)
+        if mask != -1:
+            result += "/" + self.field_to_str(key, mask)
         return result
 
     def _pretty_action_str(self, action):
@@ -1178,7 +1146,9 @@ class FlowMod:
                 value = str(action.port)
         elif isinstance(action, parser.OFPActionSetField):
             name = "set_{}".format(action.key)
-            value = self._pretty_field_str(action.key, action.value)
+            value = self._pretty_field_str(
+                action.key, self.field_to_int(action.key, action.value)
+            )
         else:
             name, attr = actions_names_attrs[type(action).__name__]
             if attr:
@@ -1219,7 +1189,7 @@ class FlowMod:
         for key in sorted(self.match_values.keys()):
             mask = self.match_masks[key]
             string += " {0}: {1}".format(key, self.match_values[key])
-            if mask.int != -1:  # pytype: disable=attribute-error
+            if mask != -1:
                 string += "/{0}".format(mask)
         string += " Instructions: {0}".format(str(self.instructions))
         return string

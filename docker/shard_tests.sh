@@ -13,6 +13,7 @@ function shard_tests {
   test_files=(
     "${BASE_DIR}/tests/integration/mininet_tests.py"
     "${BASE_DIR}/tests/integration/mininet_multidp_tests.py"
+    "${BASE_DIR}/tests/integration/mininet_fault_tolerance_tests.py"
     "${BASE_DIR}/clib/clib_mininet_tests.py"
   )
 

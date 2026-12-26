@@ -1060,7 +1060,18 @@ class ValveTestBases:
             else:
                 self.assertEqual(before, after, msg=msg)
 
-        def rcv_packet(self, port, vid, match, dp_id=None):
+        def run_valve_services(self, now):
+            """Run the services that follow up on received packets"""
+            for valve_service in (
+                "resolve_gateways",
+                "advertise",
+                "fast_advertise",
+                "state_expire",
+            ):
+                self.valves_manager.valve_flow_services(now, valve_service)
+            self.valves_manager.update_metrics(now)
+
+        def rcv_packet(self, port, vid, match, dp_id=None, run_services=True):
             """
             Receives a packet by calling for the valve packet_in methods
             Args:
@@ -1108,14 +1119,8 @@ class ValveTestBases:
                 all_ofmsgs[i] = rcv_packet_ofmsgs
                 self.last_flows_to_dp[i] = []
                 self.apply_ofmsgs(rcv_packet_ofmsgs, i)
-            for valve_service in (
-                "resolve_gateways",
-                "advertise",
-                "fast_advertise",
-                "state_expire",
-            ):
-                self.valves_manager.valve_flow_services(now, valve_service)
-            self.valves_manager.update_metrics(now)
+            if run_services:
+                self.run_valve_services(now)
             return all_ofmsgs
 
         def rcv_lldp(self, port, other_dp, other_port, dp_id=None):

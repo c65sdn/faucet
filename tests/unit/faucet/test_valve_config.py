@@ -2020,6 +2020,64 @@ dps:
             _, _, next_table = table.get_table_output(match, table_id)
             self.assertEqual(next_table, eth_dst_table.table_id)
 
+    def resolve_nexthops(self, port, eth_src):
+        """Resolve both next hops to a host on a port."""
+        self.rcv_packet(
+            port,
+            0x100,
+            {
+                "eth_src": eth_src,
+                "eth_dst": self.BROADCAST_MAC,
+                "eth_type": 0x806,
+                "arp_source_ip": "10.10.0.1",
+                "arp_target_ip": "10.10.0.254",
+            },
+        )
+        self.rcv_packet(
+            port,
+            0x100,
+            {
+                "eth_src": eth_src,
+                "eth_dst": valve_packet.ipv6_link_eth_mcast(ip_address("fa00::254")),
+                "ipv6_src": "fa00::1",
+                "ipv6_dst": str(
+                    valve_packet.ipv6_solicited_node_from_ucast(ip_address("fa00::254"))
+                ),
+                "neighbor_solicit_ip": "fa00::254",
+            },
+        )
+
+    def verify_routed_to(self, port, eth_dst):
+        """Verify traffic to both static routes is rewritten and sent to a port."""
+        table = self.network.tables[self.DP_ID]
+        for eth_type, ip_match in (
+            (0x800, {"ipv4_dst": "10.99.98.1"}),
+            (0x86DD, {"ipv6_dst": "2000::1"}),
+        ):
+            with self.subTest(eth_type=eth_type):
+                outputs = table.get_port_outputs(
+                    {
+                        "in_port": 2 if port == 1 else 1,
+                        "vlan_vid": 0,
+                        "eth_type": eth_type,
+                        "eth_src": self.UNKNOWN_MAC,
+                        "eth_dst": FAUCET_MAC,
+                        **ip_match,
+                    }
+                )
+                self.assertIn(port, outputs)
+                self.assertEqual({eth_dst}, {pkt["eth_dst"] for pkt in outputs[port]})
+
+    def test_nexthop_mac_change(self):
+        """Test routes follow a next hop to a new MAC and port, and survive cold start."""
+        self.resolve_nexthops(1, self.P1_V100_MAC)
+        self.verify_routed_to(1, self.P1_V100_MAC)
+        self.resolve_nexthops(2, self.P2_V200_MAC)
+        self.verify_routed_to(2, self.P2_V200_MAC)
+        self.cold_start()
+        self.resolve_nexthops(2, self.P2_V200_MAC)
+        self.verify_routed_to(2, self.P2_V200_MAC)
+
 
 class ValveAddVIPTestCase(ValveTestBases.ValveTestNetwork):
     """Test adding VIPs to a VLAN."""

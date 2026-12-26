@@ -20,6 +20,7 @@
 from collections import namedtuple
 
 import copy
+import ipaddress
 import time
 import unittest
 
@@ -223,6 +224,28 @@ dps:
         }
         self.assertTrue(table.is_output(match, port=1))
         self.assertTrue(table.is_output(match, port=3))
+
+    def test_arp_nd_not_restricted(self):
+        """Test ARP and ND flood between restricted ports, but other multicast doesn't."""
+        table = self.network.tables[self.DP_ID]
+        nd_dst = valve_packet.ipv6_link_eth_mcast(
+            valve_packet.ipv6_solicited_node_from_ucast(ipaddress.ip_address("fc00::1"))
+        )
+        for eth_type, eth_dst, flooded in (
+            (ether.ETH_TYPE_ARP, mac.BROADCAST_STR, True),
+            (ether.ETH_TYPE_IPV6, nd_dst, True),
+            (ether.ETH_TYPE_IP, "01:00:5e:00:00:01", False),
+        ):
+            with self.subTest(eth_type=eth_type):
+                match = {
+                    "in_port": 1,
+                    "vlan_vid": 0,
+                    "eth_type": eth_type,
+                    "eth_src": self.P1_V100_MAC,
+                    "eth_dst": eth_dst,
+                }
+                self.assertTrue(table.is_output(match, port=2))
+                self.assertEqual(flooded, table.is_output(match, port=3))
 
 
 class ValveUnusedMeterTestCase(ValveTestBases.ValveTestNetwork):

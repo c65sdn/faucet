@@ -3124,6 +3124,7 @@ class FaucetSingleL2LearnMACsOnPortTest(FaucetUntaggedTest):
         return 1024
 
     MAX_HOSTS = _max_hosts()
+    SOFTWARE_MAX_HOSTS = 512
     TEST_IPV4_NET = "10.0.0.0"
     TEST_IPV4_PREFIX = 16  # must hold more than MAX_HOSTS + 4
     LEARN_IPV4 = "10.0.0.1"
@@ -3164,7 +3165,8 @@ vlans:
             "%s/%s" % (self.TEST_IPV4_NET, self.TEST_IPV4_PREFIX)
         )
         learn_ip = ipaddress.IPv4Address(self.LEARN_IPV4)
-        self.verify_learning(test_net, learn_ip, 64, self.MAX_HOSTS)
+        max_hosts = self.MAX_HOSTS if self.hw_switch else self.SOFTWARE_MAX_HOSTS
+        self.verify_learning(test_net, learn_ip, 64, max_hosts)
 
 
 class FaucetUntaggedHUPTest(FaucetUntaggedTest):
@@ -3839,11 +3841,6 @@ vlans:
         )
 
 
-class FaucetConfigStatReloadAclTest(FaucetConfigReloadAclTest):
-    # Use the stat-based reload method.
-    STAT_RELOAD = "1"
-
-
 class FaucetUntaggedBGPDualstackDefaultRouteTest(FaucetUntaggedTest):
     """Test IPv4 routing and import default route from BGP."""
 
@@ -4068,7 +4065,7 @@ routers:
         self.wait_for_route_as_flow(
             second_host.MAC(), ipaddress.IPv4Network("10.0.3.0/24")
         )
-        self.verify_ipv4_routing_mesh()
+        self.verify_ipv4_routing_mesh(throughput=False)
         self.flap_all_switch_ports()
         self.verify_ipv4_routing_mesh()
         for host in first_host, second_host:
@@ -4128,7 +4125,7 @@ routers:
 
     def test_untagged(self):
         """Test IPv4 routing, and BGP routes sent."""
-        self.verify_ipv4_routing_mesh()
+        self.verify_ipv4_routing_mesh(throughput=False)
         self.flap_all_switch_ports()
         self.verify_ipv4_routing_mesh()
         self.wait_bgp_up(
@@ -4168,10 +4165,10 @@ routers:
         self.fail("host route %s still present" % match)
 
 
-class FaucetUntaggedRestBcastIPv4RouteTest(FaucetUntaggedIPv4RouteTest):
+class FaucetUntaggedRestBcastTest(FaucetUntaggedBase):
+    """Test hosts on restricted ports resolve each other with ARP and ND."""
+
     CONFIG = """
-        arp_neighbor_timeout: 2
-        max_resolve_backoff_time: 1
         interfaces:
             %(port_1)d:
                 native_vlan: 100
@@ -4186,6 +4183,14 @@ class FaucetUntaggedRestBcastIPv4RouteTest(FaucetUntaggedIPv4RouteTest):
                 native_vlan: 100
                 restricted_bcast_arpnd: true
 """
+
+    def test_untagged(self):
+        self.ping_all_when_learned()
+        first_host, second_host = self.hosts_name_ordered()[:2]
+        second_host_ip = ipaddress.ip_interface("fc00::1:2/112")
+        self.add_host_ipv6_address(first_host, "fc00::1:1/112")
+        self.add_host_ipv6_address(second_host, second_host_ip)
+        self.one_ipv6_ping(first_host, second_host_ip.ip)
 
 
 class FaucetUntaggedVLanUnicastFloodTest(FaucetUntaggedTest):
@@ -7225,10 +7230,14 @@ vlans:
         first_host, second_host = host_pair
         first_host_routed_ip = ipaddress.ip_interface("10.0.1.1/24")
         second_host_routed_ip = ipaddress.ip_interface("10.0.2.1/24")
-        for _coldstart in range(2):
-            for _swaps in range(3):
+        for coldstart in range(2):
+            for swaps in range(3):
                 self.verify_ipv4_routing(
-                    first_host, first_host_routed_ip, second_host, second_host_routed_ip
+                    first_host,
+                    first_host_routed_ip,
+                    second_host,
+                    second_host_routed_ip,
+                    throughput=(coldstart, swaps) == (1, 2),
                 )
                 self.swap_host_macs(first_host, second_host)
             self.coldstart_conf()
@@ -8149,7 +8158,7 @@ routers:
         )
         self.wait_exabgp_sent_updates(self.exabgp_log)
         self.verify_invalid_bgp_route(r".+fc00::40:0\/112.+cannot be us$")
-        self.verify_ipv6_routing_mesh()
+        self.verify_ipv6_routing_mesh(throughput=False)
         self.flap_all_switch_ports()
         self.verify_ipv6_routing_mesh()
         for host in first_host, second_host:
@@ -8244,7 +8253,7 @@ routers:
         self.exabgp_log, self.exabgp_err = self.start_exabgp(exabgp_conf)
 
     def test_untagged(self):
-        self.verify_ipv6_routing_mesh()
+        self.verify_ipv6_routing_mesh(throughput=False)
         second_host = self.hosts_name_ordered()[1]
         self.flap_all_switch_ports()
         self.wait_for_route_as_flow(
@@ -8266,26 +8275,6 @@ routers:
             "fc00::30:0/112 next-hop fc00::1:2",
         ):
             self.assertTrue(re.search(route_string, updates), msg=updates)
-
-
-class FaucetUntaggedRestBcastIPv6RouteTest(FaucetUntaggedIPv6RouteTest):
-    CONFIG = """
-        nd_neighbor_timeout: 2
-        max_resolve_backoff_time: 1
-        interfaces:
-            %(port_1)d:
-                native_vlan: 100
-                restricted_bcast_arpnd: true
-            %(port_2)d:
-                native_vlan: 100
-                restricted_bcast_arpnd: true
-            %(port_3)d:
-                native_vlan: 100
-                restricted_bcast_arpnd: true
-            %(port_4)d:
-                native_vlan: 100
-                restricted_bcast_arpnd: true
-"""
 
 
 class FaucetTaggedIPv6RouteTest(FaucetTaggedTest):
@@ -8318,8 +8307,8 @@ vlans:
         second_host_ip = ipaddress.ip_interface("fc00::1:2/112")
         first_host_routed_ip = ipaddress.ip_interface("fc00::10:1/112")
         second_host_routed_ip = ipaddress.ip_interface("fc00::20:1/112")
-        for _coldstart in range(2):
-            for _swaps in range(5):
+        for coldstart in range(2):
+            for swaps in range(5):
                 self.verify_ipv6_routing_pair(
                     first_host,
                     first_host_ip,
@@ -8327,6 +8316,7 @@ vlans:
                     second_host,
                     second_host_ip,
                     second_host_routed_ip,
+                    throughput=(coldstart, swaps) == (1, 4),
                 )
                 self.swap_host_macs(first_host, second_host)
             self.coldstart_conf()

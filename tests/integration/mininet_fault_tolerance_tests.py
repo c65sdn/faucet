@@ -1,4 +1,8 @@
-"""Base class for generative testing framework"""
+"""Fault tolerance tests that need real switches and controllers.
+
+How flows for every small topology hold up to faults is checked by
+tests/generative/unit/test_topology.py.
+"""
 
 import random
 import networkx
@@ -9,7 +13,7 @@ from clib.mininet_test_base_topo import FaucetTopoTestBase
 from clib.mininet_test_topo import FAUCET
 
 
-class FaucetFaultToleranceBaseTest(FaucetTopoTestBase):
+class FaucetFaultToleranceBase(FaucetTopoTestBase):
     """
     Generate a topology of the given parameters (using build_net & TopoBaseTest)
         and then call network function to test the network and then slowly tear out bits
@@ -358,7 +362,7 @@ class FaucetFaultToleranceBaseTest(FaucetTopoTestBase):
         super().tearDown(ignore_oferrors=ignore_oferrors)
 
 
-class FaucetFaultTolerance3DPTest(FaucetFaultToleranceBaseTest):
+class FaucetFaultTolerance3DPTest(FaucetFaultToleranceBase):
     """Run fault-tolerance tests for topologies on 3 DPs"""
 
     NUM_DPS = 3
@@ -372,7 +376,7 @@ class FaucetFaultTolerance3DPTest(FaucetFaultToleranceBaseTest):
         self.network_function()
 
 
-class FaucetFaultTolerance4DPTest(FaucetFaultToleranceBaseTest):
+class FaucetFaultTolerance4DPTest(FaucetFaultToleranceBase):
     """Run fault-tolerance tests for topologies on 4 DPs"""
 
     NUM_DPS = 4

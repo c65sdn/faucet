@@ -936,18 +936,6 @@ def parse_args():
     parser.add_argument(
         "-s", "--serial", action="store_true", help="run tests serially"
     )
-    parser.add_argument(
-        "--generative_unit",
-        default=False,
-        action="store_true",
-        help="run generative unit tests",
-    )
-    parser.add_argument(
-        "--generative_tolerance",
-        default=False,
-        action="store_true",
-        help="run generative integration fault-tolerance tests",
-    )
     parser.add_argument("-x", help="list of test classes to exclude")
 
     excluded_test_classes = []

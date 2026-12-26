@@ -6,8 +6,6 @@ INTEGRATION_TESTS=1
 UNIT_TESTS=1
 CODE_CHECK=1
 DOC_CHECK=1
-GEN_UNIT=0
-GEN_TOLERANCE=0
 SKIP_PIP=0
 HELP=0
 HWTESTS=${HWTESTS:-0}
@@ -57,22 +55,6 @@ for opt in ${FAUCET_TESTS}; do
       ;;
     --nounit)
       UNIT_TESTS=0
-      ;;
-    --generative_unit)
-      GEN_UNIT=1
-      UNIT_TESTS=0
-      CODE_CHECK=0
-      DOC_CHECK=0
-      INTEGRATION_TESTS=0
-      PARAMS+=" ${opt}"
-      ;;
-    --generative_tolerance)
-      GEN_TOLERANCE=1
-      UNIT_TESTS=0
-      CODE_CHECK=0
-      DOC_CHECK=0
-      INTEGRATION_TESTS=0
-      PARAMS+=" ${opt}"
       ;;
     --*)
       PARAMS+=" ${opt}"
@@ -153,12 +135,6 @@ if [ "$UNIT_TESTS" == 1 ] ; then
   echo "========== Running faucet unit tests =========="
   cd /faucet-src/tests
   time ./run_unit_tests.sh
-elif [ "$GEN_UNIT" == 1 ] ; then
-  echo "========== Running faucet generative unit tests =========="
-  cd /faucet-src/tests/generative/unit/
-  time grep -oP '^ +\KValveTopology\w+Test(?= = )' test_topology.py | \
-    parallel --verbose -j "$(nproc)" ./test_topology.py
-  time ./test_fault_tolerance.py
 else
   echo "========== Skipping unit tests =========="
 fi
@@ -182,7 +158,7 @@ if [ "$DOC_CHECK" == 1 ] ; then
   rm -rf _build
 fi
 
-if [ "$INTEGRATION_TESTS" == 0 ] && [ "$GEN_TOLERANCE" == 0 ] ; then
+if [ "$INTEGRATION_TESTS" == 0 ] ; then
   echo "========== Skipping integration tests =========="
   echo Done with faucet system tests.
   exit 0
@@ -221,10 +197,6 @@ if [ "$INTEGRATION_TESTS" == 1 ] ; then
   echo "========== Running faucet integration tests =========="
   cd /faucet-src/tests/integration
   ./mininet_main.py -c
-elif [ "$GEN_TOLERANCE" == 1 ] ; then
-  echo "========== Running faucet generative integration fault-tolerance tests =========="
-  cd /faucet-src/tests/generative/integration/
-  ./fault_tolerance_main.py -c
 fi
 
 if [ "$HWTESTS" == 1 ] ; then
@@ -271,8 +243,6 @@ if [ "$INTEGRATION_TESTS" == 1 ]; then
   time ./mininet_main.py $FAUCET_TESTS || test_failures+=" mininet_main"
   cd /faucet-src/clib
   time ./clib_mininet_test.py $FAUCET_TESTS || test_failures+=" clib_mininet_test"
-elif [ "$GEN_TOLERANCE" == 1 ] ; then
-  time ./fault_tolerance_main.py $FAUCET_TESTS || test_failures+=" tolerance_main"
 fi
 
 if [ -n "${test_failures}" ]; then

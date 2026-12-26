@@ -12,8 +12,15 @@ all dependencies correctly installed. See ../docs/.
 
 import mininet_tests
 import mininet_multidp_tests
+import mininet_fault_tolerance_tests
 
 from clib.clib_mininet_test_main import test_main
 
 if __name__ == "__main__":
-    test_main([mininet_tests.__name__, mininet_multidp_tests.__name__])
+    test_main(
+        [
+            mininet_tests.__name__,
+            mininet_multidp_tests.__name__,
+            mininet_fault_tolerance_tests.__name__,
+        ]
+    )

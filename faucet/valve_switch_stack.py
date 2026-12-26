@@ -159,7 +159,9 @@ class ValveSwitchStackManagerBase(ValveSwitchManager):
         )
         toward_flood_actions = tuple(
             valve_of.flood_tagged_port_outputs(
-                self.stack_manager.chosen_towards_ports, in_port
+                self.stack_manager.chosen_towards_ports,
+                in_port,
+                exclude_ports=exclude_ports,
             )
         )
         flood_acts = self._flood_actions(

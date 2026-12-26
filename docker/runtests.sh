@@ -156,7 +156,8 @@ if [ "$UNIT_TESTS" == 1 ] ; then
 elif [ "$GEN_UNIT" == 1 ] ; then
   echo "========== Running faucet generative unit tests =========="
   cd /faucet-src/tests/generative/unit/
-  time ./test_topology.py
+  time grep -oP '^ +\KValveTopology\w+Test(?= = )' test_topology.py | \
+    parallel --verbose -j "$(nproc)" ./test_topology.py
 else
   echo "========== Skipping unit tests =========="
 fi

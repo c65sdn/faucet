@@ -33,6 +33,18 @@ from clib.config_generator import FaucetFakeOFTopoGenerator
 from faucet.config_parser_util import yaml_load, yaml_dump
 
 
+class StableDPIDTopoGenerator(FaucetFakeOFTopoGenerator):
+    """Topology in which a switch index always has the same DPID.
+
+    A reload between topologies is then a change to existing switches, rather
+    than the replacement of every switch by one FAUCET has never seen.
+    """
+
+    def rand_sequential_dpid(self, i):
+        """Return the DPID for a switch index"""
+        return str(i + 1)
+
+
 class ValveGenerativeBase(ValveTestBases.ValveTestNetwork):
     """Base for generating configuration files"""
 
@@ -102,7 +114,7 @@ class ValveGenerativeBase(ValveTestBases.ValveTestNetwork):
                 dp_options[dp_i]["stack"] = {"priority": 1}
         switch_links = list(network_graph.edges()) * self.SWITCH_TO_SWITCH_LINKS
         link_vlans = {link: None for link in switch_links}
-        topo = FaucetFakeOFTopoGenerator(
+        topo = StableDPIDTopoGenerator(
             "ovstype",
             "portsock",
             "testname",

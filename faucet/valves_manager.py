@@ -316,12 +316,16 @@ class ValvesManager:
         if new_dps is None:
             return False
         deleted_dpids = set(self.valves) - {dp.dp_id for dp in new_dps}
+        # Reconfiguring a datapath depends on the state of the stack ports of the others.
+        for new_dp in new_dps:
+            if new_dp.dp_id in self.valves:
+                new_dp.clone_ports_dyn_state(self.valves[new_dp.dp_id].dp)
         for new_dp in new_dps:
             dp_id = new_dp.dp_id
             if dp_id in self.valves:
                 self.logger.info("Reconfiguring existing datapath %s", dpid_log(dp_id))
                 valve = self.valves[dp_id]
-                ofmsgs = valve.reload_config(now, new_dp, list(self.valves.values()))
+                ofmsgs = valve.reload_config(now, new_dp, new_dps)
                 # Mark config_applied[dp_id] only after the per-DP sender
                 # has drained (final barrier acked). For offline DPs the
                 # send path bails out so the callback never fires and the

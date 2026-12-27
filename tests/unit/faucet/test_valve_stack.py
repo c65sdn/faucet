@@ -1620,6 +1620,18 @@ class ValveTestIPV6StackedRouting(ValveTestBases.ValveTestStackedRouting):
         }
 
 
+class ValveTestIPV6StackedRoutingDPOneVLAN(
+    ValveTestIPV6StackedRouting, ValveTestIPV4StackedRoutingDPOneVLAN
+):
+    """Test stacked IPV6 intervlan routing when each DP has only one of the routed VLANs"""
+
+
+class ValveTestIPV6StackedRoutingPathNoVLANS(
+    ValveTestIPV6StackedRouting, ValveTestIPV4StackedRoutingPathNoVLANS
+):
+    """Test stacked IPV6 intervlan routing when DP in path contains no routed VLANs"""
+
+
 class ValveInterVLANStackFlood(ValveTestBases.ValveTestNetwork):
     """Test that the stack ports get flooded to for interVLAN packets"""
 

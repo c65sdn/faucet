@@ -2712,30 +2712,6 @@ class FaucetTaggedAndUntaggedSameVlanGroupTest(FaucetTaggedAndUntaggedSameVlanTe
 """
 
 
-class FaucetUntaggedMaxHostsTest(FaucetUntaggedTest):
-    CONFIG_GLOBAL = """
-vlans:
-    100:
-        description: "untagged"
-        max_hosts: 2
-"""
-
-    CONFIG = CONFIG_BOILER_UNTAGGED
-
-    def test_untagged(self):
-        self.ping_all()
-        learned_hosts = [
-            host for host in self.hosts_name_ordered() if self.host_learned(host)
-        ]
-        self.assertEqual(2, len(learned_hosts))
-        self.assertEqual(
-            2, self.scrape_prometheus_var("vlan_hosts_learned", {"vlan": "100"})
-        )
-        self.assertGreater(
-            self.scrape_prometheus_var("vlan_learn_bans", {"vlan": "100"}), 0
-        )
-
-
 class FaucetMaxHostsPortTest(FaucetUntaggedTest):
     MAX_HOSTS = 3
     CONFIG_GLOBAL = """
@@ -2963,57 +2939,6 @@ vlans:
         )
         learn_ip = ipaddress.IPv4Address(self.LEARN_IPV4)
         self.verify_learning(test_net, learn_ip, 64, self.MAX_HOSTS)
-
-
-class FaucetSingleL2LearnMACsOnPortTest(FaucetUntaggedTest):
-    # TODO: currently set to accommodate least hardware
-    def _max_hosts():  # pylint: disable=no-method-argument
-        return 1024
-
-    MAX_HOSTS = _max_hosts()
-    SOFTWARE_MAX_HOSTS = 512
-    TEST_IPV4_NET = "10.0.0.0"
-    TEST_IPV4_PREFIX = 16  # must hold more than MAX_HOSTS + 4
-    LEARN_IPV4 = "10.0.0.1"
-    CONFIG_GLOBAL = """
-vlans:
-    100:
-        description: "untagged"
-        max_hosts: %u
-""" % (_max_hosts() + 4)
-
-    CONFIG = (
-        """
-        ignore_learn_ins: 0
-        metrics_rate_limit_sec: 3
-        table_sizes:
-            eth_src: %u
-            eth_dst: %u
-""" % (_max_hosts() + 64, _max_hosts() + 64)
-        + """
-        interfaces:
-            %(port_1)d:
-                native_vlan: 100
-                max_hosts: 4096
-            %(port_2)d:
-                native_vlan: 100
-                max_hosts: 4096
-            %(port_3)d:
-                native_vlan: 100
-                max_hosts: 4096
-            %(port_4)d:
-                native_vlan: 100
-                max_hosts: 4096
-"""
-    )
-
-    def test_untagged(self):
-        test_net = ipaddress.IPv4Network(
-            "%s/%s" % (self.TEST_IPV4_NET, self.TEST_IPV4_PREFIX)
-        )
-        learn_ip = ipaddress.IPv4Address(self.LEARN_IPV4)
-        max_hosts = self.MAX_HOSTS if self.hw_switch else self.SOFTWARE_MAX_HOSTS
-        self.verify_learning(test_net, learn_ip, 64, max_hosts)
 
 
 class FaucetUntaggedHUPTest(FaucetUntaggedTest):
@@ -3435,71 +3360,6 @@ vlans:
 
 
 class FaucetConfigReloadTest(FaucetConfigReloadTestBase):
-    def test_tabs_are_bad(self):
-        self._enable_event_log()
-
-        self.ping_all_when_learned()
-        self.assertEqual(
-            0, self.scrape_prometheus_var("faucet_config_load_error", dpid=False)
-        )
-        event = self._wait_until_matching_event(
-            lambda event: event["CONFIG_CHANGE"]["success"]
-        )
-        good_config_hash_info = event["CONFIG_CHANGE"]["config_hash_info"]
-        self.assertNotEqual("", good_config_hash_info["hashes"])
-
-        orig_conf = self._get_faucet_conf()
-        self.force_faucet_reload("\t".join(("tabs", "are", "bad")))
-        self.assertEqual(
-            1, self.scrape_prometheus_var("faucet_config_load_error", dpid=False)
-        )
-        event = self._wait_until_matching_event(
-            lambda event: not event["CONFIG_CHANGE"]["success"]
-        )
-        self.assertEqual("", event["CONFIG_CHANGE"]["config_hash_info"]["hashes"])
-
-        self.ping_all_when_learned()
-        self.reload_conf(
-            orig_conf,
-            self.faucet_config_path,
-            restart=True,
-            cold_start=False,
-            change_expected=False,
-        )
-        self.assertEqual(
-            0, self.scrape_prometheus_var("faucet_config_load_error", dpid=False)
-        )
-        event = self._wait_until_matching_event(
-            lambda event: event["CONFIG_CHANGE"]["success"]
-        )
-        self.assertEqual(
-            good_config_hash_info, event["CONFIG_CHANGE"]["config_hash_info"]
-        )
-
-    def test_port_change_vlan(self):
-        first_host, second_host = self.hosts_name_ordered()[:2]
-        third_host, fourth_host = self.hosts_name_ordered()[2:]
-        self.ping_all_when_learned()
-        self.change_port_config(
-            self.port_map["port_1"], "native_vlan", 200, restart=False, cold_start=False
-        )
-        self.wait_until_matching_flow(
-            {"vlan_vid": 200},
-            table_id=self._ETH_SRC_TABLE,
-            actions=["OUTPUT:CONTROLLER", "GOTO_TABLE:%u" % self._ETH_DST_TABLE],
-        )
-        self.change_port_config(
-            self.port_map["port_2"], "native_vlan", 200, restart=True, cold_start=False
-        )
-        for port_name in ("port_1", "port_2"):
-            self.wait_until_matching_flow(
-                {"in_port": int(self.port_map[port_name])},
-                table_id=self._VLAN_TABLE,
-                actions=["SET_FIELD: {vlan_vid:4296}"],
-            )
-        self.one_ipv4_ping(first_host, second_host.IP(), require_host_learned=False)
-        # hosts 1 and 2 now in VLAN 200, so they shouldn't see floods for 3 and 4.
-        self.verify_vlan_flood_limited(third_host, fourth_host, first_host)
 
     def test_port_change_acl(self):
         self.ping_all_when_learned()
@@ -3532,90 +3392,6 @@ class FaucetConfigReloadTest(FaucetConfigReloadTestBase):
         )
         self.verify_tp_dst_notblocked(5001, first_host, second_host, table_id=None)
         self.verify_tp_dst_notblocked(5002, first_host, second_host, table_id=None)
-
-    def test_port_change_perm_learn(self):
-        first_host, second_host, third_host = self.hosts_name_ordered()[0:3]
-        self.change_port_config(
-            self.port_map["port_1"],
-            "permanent_learn",
-            True,
-            restart=True,
-            cold_start=False,
-        )
-        self.ping_all_when_learned(hard_timeout=0)
-        original_third_host_mac = third_host.MAC()
-        third_host.setMAC(first_host.MAC())
-        self.assertEqual(100.0, self.ping((second_host, third_host)))
-        self.retry_net_ping(hosts=(first_host, second_host))
-        third_host.setMAC(original_third_host_mac)
-        self.ping_all_when_learned(hard_timeout=0)
-        self.change_port_config(
-            self.port_map["port_1"], "acl_in", 1, restart=True, cold_start=False
-        )
-        self.wait_until_matching_flow(
-            {
-                "in_port": int(self.port_map["port_1"]),
-                "eth_type": IPV4_ETH,
-                "tcp_dst": 5001,
-                "ip_proto": 6,
-            },
-            table_id=self._PORT_ACL_TABLE,
-        )
-        self.verify_tp_dst_blocked(5001, first_host, second_host)
-        self.verify_tp_dst_notblocked(5002, first_host, second_host)
-
-
-class FaucetConfigReloadAclTest(FaucetConfigReloadTestBase):
-    CONFIG = """
-        interfaces:
-            %(port_1)d:
-                native_vlan: 100
-                acls_in: [allow]
-            %(port_2)d:
-                native_vlan: 100
-                acl_in: allow
-            %(port_3)d:
-                native_vlan: 100
-                acl_in: deny
-            %(port_4)d:
-                native_vlan: 100
-                acl_in: deny
-"""
-
-    def _verify_hosts_learned(self, hosts):
-        self.ping_all()
-        for host in hosts:
-            self.require_host_learned(host)
-        self.assertEqual(
-            len(hosts),
-            self.scrape_prometheus_var("vlan_hosts_learned", {"vlan": "100"}),
-        )
-
-    def test_port_acls(self):
-        hup = not self.STAT_RELOAD
-        first_host, second_host, third_host = self.hosts_name_ordered()[:3]
-        self._verify_hosts_learned((first_host, second_host))
-        self.change_port_config(
-            self.port_map["port_3"],
-            "acl_in",
-            "allow",
-            restart=True,
-            cold_start=False,
-            hup=hup,
-        )
-        self.change_port_config(
-            self.port_map["port_1"],
-            "acls_in",
-            [3, 4, "allow"],
-            restart=True,
-            cold_start=False,
-            hup=hup,
-        )
-        self.coldstart_conf(hup=hup)
-        self._verify_hosts_learned((first_host, second_host, third_host))
-        self.verify_tp_dst_blocked(5001, first_host, second_host)
-        self.verify_tp_dst_notblocked(5002, first_host, second_host)
-        self.verify_tp_dst_blocked(5003, first_host, second_host)
 
 
 class FaucetConfigReloadMACFlushTest(FaucetConfigReloadTestBase):

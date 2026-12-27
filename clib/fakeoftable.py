@@ -224,16 +224,18 @@ class FakeOFNetwork:
                 sys.stderr.write("\n")
         return found
 
-    def deliver(self, match, src_dpid, down_ports=frozenset()):
+    def deliver(self, match, src_dpid, down_ports=frozenset(), trunks=None):
         """
         Forward a packet through every switch until all copies leave the network
         Args:
             match (dict): A dictionary keyed by header field names with values
             src_dpid: The DP ID of the switch where the packet enters
             down_ports: (dp_id, port number) of each port that drops its output
+            trunks (dict): the (dp_id, port number) at the other end of each port on a
+                link between switches that is not a stack link
         Returns:
             tuple: list of (dp_id, port number, packet) for each copy output to a
-                non-stack port, and the same for each copy sent to the controller
+                port without a switch at the other end, and the same for each copy sent to the controller
         """
         delivered = []
         packet_ins = []
@@ -256,10 +258,16 @@ class FakeOFNetwork:
                 if out_port not in ports or (dp_id, out_port) in down_ports:
                     continue
                 stack = ports[out_port].stack
+                if stack:
+                    peer = (stack["dp"].dp_id, stack["port"].number)
+                else:
+                    peer = (trunks or {}).get((dp_id, out_port))
                 for out_pkt in out_pkts:
-                    if stack:
-                        peer = {**out_pkt, "in_port": stack["port"].number}
-                        pending.append((stack["dp"].dp_id, peer, path))
+                    if peer:
+                        peer_dp_id, peer_port = peer
+                        pending.append(
+                            (peer_dp_id, {**out_pkt, "in_port": peer_port}, path)
+                        )
                     else:
                         delivered.append((dp_id, out_port, out_pkt))
         return delivered, packet_ins

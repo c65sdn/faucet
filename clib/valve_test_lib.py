@@ -1052,9 +1052,9 @@ class ValveTestBases:
 
         def prom_inc(self, func, var, labels=None, inc_expected=True, dp_id=None):
             """Check Prometheus variable increments by 1 after calling a function."""
-            before = self.get_prom(var, labels, dp_id)
+            before = self.get_prom(var, labels, dp_id=dp_id)
             func()
-            after = self.get_prom(var, labels, dp_id)
+            after = self.get_prom(var, labels, dp_id=dp_id)
             msg = "%s %s before %f after %f" % (var, labels, before, after)
             if inc_expected:
                 self.assertEqual(before + 1, after, msg=msg)

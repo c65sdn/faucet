@@ -28,6 +28,9 @@ class StackTest(ValveTestBases.ValveTestNetwork):
     down_ports = None
     down_dps = None
     first_root = None
+    topo = None
+    n_vlans = None
+    trunks = None
     links_live = False
 
     def send_flows_to_dp_by_id(self, valve, flows, on_complete=None):
@@ -35,8 +38,12 @@ class StackTest(ValveTestBases.ValveTestNetwork):
         if not self.links_live:
             super().send_flows_to_dp_by_id(valve, flows, on_complete)
             return
-        if valve.dp.dp_id not in self.down_dps:
-            self.apply_ofmsgs(valve.prepare_send_flows(flows), valve.dp.dp_id)
+        flows = valve.prepare_send_flows(flows)
+        if flows is None:
+            # The switch has to reconnect, which update_config does.
+            self.last_flows_to_dp[valve.dp.dp_id] = None
+        elif valve.dp.dp_id not in self.down_dps:
+            self.apply_ofmsgs(flows, valve.dp.dp_id)
         if on_complete is not None:
             on_complete()
 
@@ -48,6 +55,7 @@ class StackTest(ValveTestBases.ValveTestNetwork):
         n_links=1,
         n_hosts=1,
         tagged=False,
+        trunk=False,
         configure=None,
     ):
         """Return the topology and config of a stack
@@ -58,6 +66,7 @@ class StackTest(ValveTestBases.ValveTestNetwork):
             n_links (int): number of links for each edge of the graph
             n_hosts (int): number of hosts in each VLAN on each switch
             tagged (bool): tag hosts in the first VLAN, as well as in the others
+            trunk (bool): link switches with every VLAN tagged, instead of stacking them
             configure (func): returns further options for get_config, given the topology
         """
         serial = itertools.count()
@@ -93,7 +102,7 @@ class StackTest(ValveTestBases.ValveTestNetwork):
             host_links,
             host_vlans,
             edges,
-            dict.fromkeys(edges),
+            dict.fromkeys(edges, list(range(n_vlans)) if trunk else None),
             start_port=1,
             get_serialno=lambda *_args: next(serial),
         )
@@ -110,25 +119,49 @@ class StackTest(ValveTestBases.ValveTestNetwork):
         return topo, config
 
     def connect_links(self, topo, n_vlans=1):
-        """Bring up every link in the stack"""
+        """Bring up every link between switches"""
+        self.topo = topo
+        self.n_vlans = n_vlans
         self.links_live = True
         self.down_ports = set()
         self.down_dps = set()
+        self.trunks = {
+            (node + 1, port): (topo.nodeInfo(peer)["switch_n"] + 1, peer_port)
+            for node, name in topo.switches_by_id.items()
+            for port, (peer, peer_port) in topo.ports[name].items()
+            if topo.isSwitch(peer)
+            and not self.valves_manager.valves[node + 1].dp.ports[port].stack
+        }
+        self.find_hosts()
+        self.find_links()
+        self.converge()
+        self.first_root = self.valves_manager.meta_dp_state.stack_root_name
+
+    def find_hosts(self):
+        """Find the hosts whose ports are configured, and the VLAN each is in"""
         self.hosts = []
-        for host, ports in topo.create_port_maps()[1].items():
-            vlan = host % n_vlans
-            ((node, (port,)),) = ports.items()
-            native = self.valves_manager.valves[node + 1].dp.ports[port].native_vlan
+        vlans = {self.topo.vlan_vid(i): i for i in range(self.n_vlans)}
+        for host, ports in self.topo.create_port_maps()[1].items():
+            ((node, (port_no,)),) = ports.items()
+            port = self.valves_manager.valves[node + 1].dp.ports.get(port_no)
+            if port is None:
+                continue
+            native = port.native_vlan
+            vid = (native or port.tagged_vlans[0]).vid
+            vlan = vlans[vid]
             self.hosts.append(
                 Host(
                     node + 1,
-                    port,
+                    port_no,
                     vlan,
-                    0 if native else topo.vlan_vid(vlan) | ofp.OFPVID_PRESENT,
+                    0 if native else vid | ofp.OFPVID_PRESENT,
                     "0e:00:00:00:01:%02x" % host,
                     "10.%u.0.%u" % (vlan, host + 1),
                 )
             )
+
+    def find_links(self):
+        """Find the links between switches that are configured"""
         self.links = networkx.MultiGraph()
         self.links.add_nodes_from(self.valves_manager.valves)
         for valve in self.valves_manager.valves.values():
@@ -140,14 +173,23 @@ class StackTest(ValveTestBases.ValveTestNetwork):
                         (peer, port.stack["port"].number),
                     )
                     self.links.add_edge(valve.dp.dp_id, peer, ends=ends)
-        self.converge()
-        self.first_root = self.valves_manager.meta_dp_state.stack_root_name
+        for ends in self.trunks.items():
+            (src, _), (dst, _) = ends
+            if src < dst:
+                self.links.add_edge(src, dst, ends=ends)
+
+    def reload(self, config, reload_type="warm", dp_id=None):
+        """Change the config of the running switches, whose stack links stay up"""
+        self.update_config(config, reload_type=reload_type, table_dpid=dp_id)
+        self.find_hosts()
+        self.find_links()
 
     def start_stack(self, graph, roots, **options):
-        """Configure a stack and bring up every link in it"""
+        """Configure a stack, bring up every link in it, and return its config"""
         topo, config = self.stack_config(graph, roots, **options)
         self.setup_valves(config)
         self.connect_links(topo, options.get("n_vlans", 1))
+        return config
 
     @staticmethod
     def faucet_mac(vlan):
@@ -162,6 +204,8 @@ class StackTest(ValveTestBases.ValveTestNetwork):
         """Exchange LLDP on working links for long enough to notice lost ones"""
         valves = self.valves_manager.valves
         dp = valves[self.DP_ID].dp
+        if not dp.stack_ports():
+            return
         interval = dp.lldp_beacon["send_interval"]
         max_lost = max(port.max_lldp_lost for port in dp.stack_ports())
         for _ in range(max_lost + 2):
@@ -258,7 +302,9 @@ class StackTest(ValveTestBases.ValveTestNetwork):
         else:
             match.update({"ipv4_src": src.ip, "ipv4_dst": dst_ip})
             fields.update({"ipv4_src": src.ip, "ipv4_dst": dst_ip})
-        delivered, packet_ins = self.network.deliver(match, src.dp_id, self.down_ports)
+        delivered, packet_ins = self.network.deliver(
+            match, src.dp_id, self.down_ports, self.trunks
+        )
         # Copies of a packet on redundant links tell the controller nothing new.
         learned = {
             (dp_id, port, pkt["vlan_vid"], pkt["eth_src"], pkt["eth_dst"])

@@ -5,17 +5,43 @@ on:
     branches:
       - main
   pull_request:
+  # c65sdn/docker-test-base calls this to test a new image before releasing it.
+  workflow_call:
+    inputs:
+      image:
+        description: "Test image to use instead of the one in Dockerfile.tests"
+        type: string
+        required: true
 
 env:
   FILES_CHANGED: "all"
   MATRIX_SHARDS: 16
 
 jobs:
+  test-image:
+    name: Choose test image
+    runs-on: ubuntu-latest
+    outputs:
+      image: ${{ steps.image.outputs.image }}
+    steps:
+      - if: ${{ !inputs.image }}
+        name: Checkout repo
+        uses: actions/checkout@v7
+      - name: Choose test image
+        id: image
+        env:
+          IMAGE: ${{ inputs.image }}
+        run: |
+          image="${IMAGE:-$(sed -n 's/^FROM //p' Dockerfile.tests)}"
+          [ -n "${image}" ]
+          echo "image=${image}" | tee -a "${GITHUB_OUTPUT}"
+
   sanity-tests:
     name: Sanity tests
     runs-on: ubuntu-latest
+    needs: test-image
     container:
-      image: c65sdn/test-base:latest
+      image: ${{ needs.test-image.outputs.image }}
       options: >-
         --privileged
         --cap-add=ALL
@@ -27,13 +53,15 @@ jobs:
     steps:
       - name: Checkout repo
         uses: actions/checkout@v7
-      - if: ${{ github.event_name == 'pull_request' }}
+        with:
+          repository: ${{ inputs.image && 'c65sdn/faucet' || github.repository }}
+      - if: ${{ github.event_name == 'pull_request' && !inputs.image }}
         name: Setup dependencies for changed files action
         run: |
           sudo apt-get update -y
           sudo apt-get install -y jq
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
-      - if: ${{ github.event_name == 'pull_request' }}
+      - if: ${{ github.event_name == 'pull_request' && !inputs.image }}
         name: Get file changes
         id: file_changes
         uses: tj-actions/changed-files@v47
@@ -92,9 +120,9 @@ jobs:
   integration-tests:
     name: Integration tests
     runs-on: ubuntu-latest
-    needs: sanity-tests
+    needs: [test-image, sanity-tests]
     container:
-      image: c65sdn/test-base:latest
+      image: ${{ needs.test-image.outputs.image }}
       options: >-
         --privileged
         --cap-add=ALL
@@ -112,13 +140,15 @@ jobs:
     steps:
       - name: Checkout repo
         uses: actions/checkout@v7
-      - if: ${{ github.event_name == 'pull_request' && github.event.before != '0000000000000000000000000000000000000000' }}
+        with:
+          repository: ${{ inputs.image && 'c65sdn/faucet' || github.repository }}
+      - if: ${{ github.event_name == 'pull_request' && !inputs.image && github.event.before != '0000000000000000000000000000000000000000' }}
         name: Setup dependencies for changed files action
         run: |
           sudo apt-get update -y
           sudo apt-get install -y jq
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
-      - if: ${{ github.event_name == 'pull_request' && github.event.before != '0000000000000000000000000000000000000000' }}
+      - if: ${{ github.event_name == 'pull_request' && !inputs.image && github.event.before != '0000000000000000000000000000000000000000' }}
         name: Get file changes
         id: file_changes
         uses: tj-actions/changed-files@v47

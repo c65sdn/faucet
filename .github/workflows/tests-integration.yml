@@ -81,9 +81,11 @@ jobs:
         env:
           FAUCET_TESTS: "-ni FaucetSanityTest FaucetStackStringOfDPUntaggedTest"
           HWTESTS: 1
-      - name: Detect core dumps
+      - if: ${{ !cancelled() }}
+        name: Detect core dumps
         run: |
-          if [ ls -1 /var/tmp/core* > /dev/null 2>&1 ]; then
+          if ls -l /var/tmp/core.* 2>/dev/null; then
+            echo "::error::A program crashed. Its name is in the core dump's file name."
             exit 1
           fi
 
@@ -168,8 +170,10 @@ jobs:
         name: Run integration tests
         run: |
           ./docker/runtests.sh
-      - name: Detect core dumps
+      - if: ${{ !cancelled() }}
+        name: Detect core dumps
         run: |
-          if [ ls -1 /var/tmp/core* > /dev/null 2>&1 ]; then
+          if ls -l /var/tmp/core.* 2>/dev/null; then
+            echo "::error::A program crashed. Its name is in the core dump's file name."
             exit 1
           fi

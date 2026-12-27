@@ -142,6 +142,20 @@ class FatTreePodFaultTest(StackTest):
         )
         self.check_connectivity()
 
+    def test_root_link(self):
+        """A link to the root fails, where one candidate has priority over the other"""
+        self.start_stack(networkx.cycle_graph(4), {0: 1, 2: 2})
+        self.check_connectivity()
+        self.fail_link(
+            next(
+                ends
+                for src, dst, ends in self.links.edges(data="ends")
+                if {src, dst} == {1, 4}
+            )
+        )
+        self.converge()
+        self.check_connectivity()
+
     def test_links(self):
         """Only links fail"""
         self.tear_down_stack(networkx.cycle_graph(4), self.ROOTS, kinds=("link",))

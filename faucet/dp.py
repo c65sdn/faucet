@@ -336,10 +336,14 @@ class DP(Conf):
         self.dyn_running = prev_dp.dyn_running
         self.dyn_up_port_nos = set(prev_dp.dyn_up_port_nos)
         self.dyn_last_coldstart_time = prev_dp.dyn_last_coldstart_time
-        for number in self.ports:
-            self.ports[number].clone_dyn_state(prev_dp.ports.get(number))
+        self.clone_ports_dyn_state(prev_dp)
         if self.stack:
             self.stack.clone_dyn_state(prev_dp.stack, dps)
+
+    def clone_ports_dyn_state(self, prev_dp):
+        """Clone dynamic state for the ports of this dp"""
+        for number, port in self.ports.items():
+            port.clone_dyn_state(prev_dp.ports.get(number))
 
     def cold_start(self, now):
         """Update to reflect a cold start"""

@@ -432,11 +432,6 @@ class FaucetTopoTestBase(FaucetTestBase):
         self.set_port_down(port, dpid, wait=False)
         self.wait_for_stack_port_status(dpid, dp_name, port, 4)
 
-    def one_stack_port_up(self, dpid, dp_name, port):
-        """Set a stack port up and wait for prometheus to detect the change"""
-        self.set_port_up(port, dpid, wait=False)
-        self.wait_for_stack_port_status(dpid, dp_name, port, 3)
-
     def verify_stack_up(self, prop=1.0, timeout=25):
         """Verify all stack ports are up"""
         for i in range(timeout):

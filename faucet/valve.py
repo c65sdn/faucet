@@ -193,13 +193,10 @@ class Valve:
             valve_util.close_logger(self.logger.logger)
         valve_util.close_logger(self.ofchannel_logger)
 
-    def dp_init(self, new_dp=None, valves=None):
+    def dp_init(self, new_dp=None, new_dps=None):
         """Initialize datapath state at connection/re/config time."""
         if new_dp:
-            dps = None
-            if valves:
-                dps = [valve.dp for valve in valves]
-            new_dp.clone_dyn_state(self.dp, dps)
+            new_dp.clone_dyn_state(self.dp, new_dps)
             self.dp = new_dp
 
         self.close_logs()
@@ -1586,7 +1583,7 @@ class Valve:
                 return True
         return False
 
-    def _apply_config_changes(self, new_dp, changes, valves=None):
+    def _apply_config_changes(self, new_dp, changes, new_dps=None):
         """Apply any detected configuration changes.
 
         Args:
@@ -1607,7 +1604,7 @@ class Valve:
                 deleted_meters: (set): deleted meter numbers.
                 changed_meters: (set): changed meter numbers.
                 added_meters: (set): added meter numbers.
-            valves (list): List of other running valves
+            new_dps (list): new configuration of every datapath.
         Returns:
             tuple:
                 restart_type (string or None)
@@ -1636,12 +1633,12 @@ class Valve:
 
         # If pipeline or all ports changed, default to cold start.
         if self._pipeline_change(new_dp):
-            self.dp_init(new_dp, valves)
+            self.dp_init(new_dp, new_dps)
             return restart_type, ofmsgs
 
         if all_ports_changed:
             self.logger.info("all ports changed")
-            self.dp_init(new_dp, valves)
+            self.dp_init(new_dp, new_dps)
             return restart_type, ofmsgs
 
         restart_type = None
@@ -1710,7 +1707,7 @@ class Valve:
             changed_vlans = [self.dp.vlans[vid] for vid in changed_vids]
             ofmsgs.extend(self.del_vlans(changed_vlans, new_dp))
 
-        self.dp_init(new_dp, valves)
+        self.dp_init(new_dp, new_dps)
 
         if self.acl_manager:
             if added_meters:
@@ -1767,7 +1764,7 @@ class Valve:
             ofmsgs.extend(self.stack_manager.add_tunnel_acls())
         return restart_type, ofmsgs
 
-    def reload_config(self, _now, new_dp, valves=None):
+    def reload_config(self, _now, new_dp, new_dps=None):
         """Reload configuration new_dp.
 
         Following config changes are currently supported:
@@ -1781,12 +1778,12 @@ class Valve:
         Args:
             now (float): current epoch time.
             new_dp (DP): new dataplane configuration.
-            valves (list): List of all valves
+            new_dps (list): new configuration of every datapath.
         Returns:
             ofmsgs (list): OpenFlow messages.
         """
         restart_type, ofmsgs = self._apply_config_changes(
-            new_dp, self.dp.get_config_changes(self.logger, new_dp), valves
+            new_dp, self.dp.get_config_changes(self.logger, new_dp), new_dps
         )
         if restart_type is not None:
             self._inc_var("faucet_config_reload_%s" % restart_type)

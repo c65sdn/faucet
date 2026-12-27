@@ -189,7 +189,7 @@ def build_output_actions(acl_table, output_dict, tunnel_rules=None, source_id=No
             acl_table, source_rule
         )
         output_actions.extend(tunnel_actions)
-        tunnel_ofmsgs.extend(tunnel_ofmsgs)
+        ofmsgs.extend(tunnel_ofmsgs)
         output_inst.extend(tunnel_inst)
     if "goto" in output_dict:
         output_inst.append(valve_of.goto_table_id(output_dict["goto"]))

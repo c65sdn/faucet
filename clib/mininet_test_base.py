@@ -322,26 +322,6 @@ class FaucetTestBase(unittest.TestCase):
         )
 
     # pylint: disable=inconsistent-return-statements
-    def _wait_until_matching_event(self, match_func, timeout=30):
-        """Return the next matching event from the event sock, else fail"""
-        assert timeout >= 1
-        assert self.event_log and os.path.exists(self.event_log)
-        for i in range(timeout):
-            with open(self.event_log, encoding="utf-8") as events:
-                for event_str in events:
-                    event = json.loads(event_str)
-                    event_id = event["event_id"]
-                    if event_id <= self.prev_event_id:
-                        continue
-                    self.prev_event_id = event_id
-                    try:
-                        if match_func(event):
-                            return event
-                    except KeyError:
-                        pass  # Allow for easy dict traversal.
-                if i < (timeout - 1):
-                    time.sleep(1)
-        self.fail("matching event not found in event stream")
 
     @staticmethod
     def _read_yaml(yaml_path):
@@ -2929,12 +2909,6 @@ dbs:
                 "faucet_config_applied", 1, controller=cont_name, dpid=None, timeout=30
             )
             self.wait_dp_status(1, controller=cont_name)
-
-    def force_faucet_reload(self, new_config):
-        """Force FAUCET to reload."""
-        with open(self.faucet_config_path, "w", encoding="utf-8") as config_file:
-            config_file.write(new_config)
-        self.verify_faucet_reconf(change_expected=False)
 
     def get_host_port_stats(self, hosts_switch_ports):
         port_stats = {}
